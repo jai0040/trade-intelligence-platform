@@ -19,27 +19,36 @@ class ExitSkillWrapper(BaseSkill):
         signal_type = str(payload.get("signal_type", SignalType.BUY.value)).upper()
         entry_price = Decimal(str(payload["entry_price"]))
         atr_14 = Decimal(str(payload.get("atr_14", "0")))
-        target_rr = Decimal(str(payload.get("target_rr", "2.0")))
-        atr_stop_mult = Decimal(str(payload.get("atr_stop_mult", "1.25")))
+        target_rr = Decimal(str(payload.get("target_rr", "1.5")))
+        atr_stop_mult = Decimal(str(payload.get("atr_stop_mult", "1.00")))
+        max_1day_target_pct = Decimal(str(payload.get("max_1day_target_pct", "0.018")))
 
         if entry_price <= Decimal("0"):
             raise ValueError("entry_price must be strictly positive.")
 
-        # Default fallback risk distance = 1.5% if ATR is tiny/missing
-        raw_risk = atr_14 * atr_stop_mult if atr_14 > Decimal("0") else entry_price * Decimal("0.015")
-        # Clamp raw risk between 0.5% and 5.0% of entry price for clean intraday geometry
+        # Default fallback risk distance = 1.0% if ATR is tiny/missing for clean 1-day intraday geometry
+        raw_risk = atr_14 * atr_stop_mult if atr_14 > Decimal("0") else entry_price * Decimal("0.010")
+        # Clamp raw risk between 0.5% and 2.5% of entry price for clean 1-day intraday geometry
         min_risk = entry_price * Decimal("0.005")
-        max_risk = entry_price * Decimal("0.05")
+        max_risk = entry_price * Decimal("0.025")
         raw_risk = max(min_risk, min(max_risk, raw_risk))
 
         entry_rounded = ctx.market_adapter.round_to_tick(entry_price, inst, "nearest")
+
+        # 1-day target cap: maximum expected single-day move (e.g. 1.8% of entry price, or 1.0 * ATR)
+        max_1day_move = entry_rounded * max_1day_target_pct
+        if atr_14 > Decimal("0"):
+            max_1day_move = min(max_1day_move, atr_14 * Decimal("1.0"))
+        # Ensure target is at least 1.0x risk so reward is never less than risk
+        target_distance = min(raw_risk * target_rr, max_1day_move)
+        target_distance = max(target_distance, raw_risk * Decimal("1.0"))
 
         if signal_type == SignalType.SELL.value:
             # Short trade: stop ABOVE entry (rounded UP conservatively), target BELOW entry (rounded UP)
             stop_loss = ctx.market_adapter.round_to_tick(entry_rounded + raw_risk, inst, "up")
             risk_per_share = stop_loss - entry_rounded
             target_price = ctx.market_adapter.round_to_tick(
-                entry_rounded - (risk_per_share * target_rr), inst, "up"
+                entry_rounded - target_distance, inst, "up"
             )
             reward_per_share = entry_rounded - target_price
         else:
@@ -47,7 +56,7 @@ class ExitSkillWrapper(BaseSkill):
             stop_loss = ctx.market_adapter.round_to_tick(entry_rounded - raw_risk, inst, "down")
             risk_per_share = entry_rounded - stop_loss
             target_price = ctx.market_adapter.round_to_tick(
-                entry_rounded + (risk_per_share * target_rr), inst, "down"
+                entry_rounded + target_distance, inst, "down"
             )
             reward_per_share = target_price - entry_rounded
 

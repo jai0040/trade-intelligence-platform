@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     market_data_provider_us: str = "mock"
     quote_stale_threshold_seconds: int = 900
     signal_stale_threshold_seconds: int = 300
+    target_rr: str = "1.5"
+    min_risk_reward: str = "1.00"
+    max_1day_target_pct: str = "0.018"
 
     # AngelOne SmartAPI Credentials
     angelone_api_key: str = ""

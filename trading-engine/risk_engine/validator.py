@@ -42,7 +42,7 @@ def validate_signal_risk(
     quote_is_stale: bool,
     as_of_utc: datetime,
     trading_mode: str = "SIGNALS_ONLY",
-    min_risk_reward: Decimal = Decimal("1.50"),
+    min_risk_reward: Decimal = Decimal("1.00"),
     max_stop_distance_pct: Decimal = Decimal("8.00"),
     enforce_entry_window: bool = False,
     recommended_shares: int | None = None,

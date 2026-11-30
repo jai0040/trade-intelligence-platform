@@ -28,7 +28,7 @@ class RiskSkillWrapper(BaseSkill):
             quote_is_stale=bool(payload.get("quote_is_stale", False)),
             as_of_utc=ctx.as_of_utc,
             trading_mode=str(ctx.config.get("trading_mode", "SIGNALS_ONLY")),
-            min_risk_reward=Decimal(str(ctx.config.get("min_risk_reward", "1.50"))),
+            min_risk_reward=Decimal(str(ctx.config.get("min_risk_reward", "1.00"))),
             max_stop_distance_pct=Decimal(str(ctx.config.get("max_stop_distance_pct", "8.00"))),
             enforce_entry_window=bool(payload.get("enforce_entry_window", False)),
             recommended_shares=payload.get("recommended_shares"),

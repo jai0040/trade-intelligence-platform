@@ -243,6 +243,9 @@ class WorkflowEngine:
         run_config = dict(config or {})
         run_config.setdefault("trading_mode", "SIGNALS_ONLY")
         run_config.setdefault("quote_stale_threshold_seconds", 900)
+        run_config.setdefault("target_rr", "1.5")
+        run_config.setdefault("min_risk_reward", "1.00")
+        run_config.setdefault("max_1day_target_pct", "0.018")
 
         ctx = SkillContext(
             workflow_run_id=workflow_run_id,
@@ -352,7 +355,8 @@ class WorkflowEngine:
                         "signal_type": sig_type,
                         "entry_price": entry_price,
                         "atr_14": hit["atr_14"],
-                        "target_rr": run_config.get("target_rr", "2.0"),
+                        "target_rr": run_config.get("target_rr", "1.5"),
+                        "max_1day_target_pct": run_config.get("max_1day_target_pct", "0.018"),
                     },
                     skill_runs,
                     input_summary={"symbol": inst.canonical_code, "signal_type": sig_type},

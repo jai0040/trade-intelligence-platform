@@ -132,6 +132,11 @@ class SignalsEngineHub:
             mode=mode,
             existing_active_signals=list(self.signals_by_id.values()),
             force_duplicate=force_duplicate,
+            config={
+                "target_rr": "1.5",
+                "min_risk_reward": "1.00",
+                "max_1day_target_pct": "0.018",
+            },
         )
         self.workflow_reports.insert(0, report)
         self.workflow_reports = self.workflow_reports[:100]

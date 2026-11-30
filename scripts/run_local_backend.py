@@ -278,6 +278,9 @@ def run_server() -> None:
         angelone_pin=os.getenv("ANGELONE_PIN", ""),
         angelone_totp_secret=os.getenv("ANGELONE_TOTP_SECRET", ""),
         angelone_jwt_token=os.getenv("ANGELONE_JWT_TOKEN", ""),
+        target_rr=os.getenv("TARGET_RR", "1.5"),
+        min_risk_reward=os.getenv("MIN_RISK_REWARD", "1.00"),
+        max_1day_target_pct=os.getenv("MAX_1DAY_TARGET_PCT", "0.018"),
     )
 
     app = create_app(
