@@ -39,25 +39,32 @@ class ExitSkillWrapper(BaseSkill):
         max_1day_move = entry_rounded * max_1day_target_pct
         if atr_14 > Decimal("0"):
             max_1day_move = min(max_1day_move, atr_14 * Decimal("1.0"))
-        # Ensure target is at least 1.0x risk so reward is never less than risk
-        target_distance = min(raw_risk * target_rr, max_1day_move)
-        target_distance = max(target_distance, raw_risk * Decimal("1.0"))
 
         if signal_type == SignalType.SELL.value:
-            # Short trade: stop ABOVE entry (rounded UP conservatively), target BELOW entry (rounded UP)
+            # Short trade: stop ABOVE entry (rounded UP conservatively)
             stop_loss = ctx.market_adapter.round_to_tick(entry_rounded + raw_risk, inst, "up")
             risk_per_share = stop_loss - entry_rounded
+            target_distance = max(min(risk_per_share * target_rr, max_1day_move), risk_per_share)
             target_price = ctx.market_adapter.round_to_tick(
                 entry_rounded - target_distance, inst, "up"
             )
+            if entry_rounded - target_price < risk_per_share:
+                target_price = ctx.market_adapter.round_to_tick(
+                    entry_rounded - risk_per_share, inst, "down"
+                )
             reward_per_share = entry_rounded - target_price
         else:
-            # Long (BUY / WATCH): stop BELOW entry (rounded DOWN conservatively), target ABOVE entry (rounded DOWN)
+            # Long (BUY / WATCH): stop BELOW entry (rounded DOWN conservatively)
             stop_loss = ctx.market_adapter.round_to_tick(entry_rounded - raw_risk, inst, "down")
             risk_per_share = entry_rounded - stop_loss
+            target_distance = max(min(risk_per_share * target_rr, max_1day_move), risk_per_share)
             target_price = ctx.market_adapter.round_to_tick(
                 entry_rounded + target_distance, inst, "down"
             )
+            if target_price - entry_rounded < risk_per_share:
+                target_price = ctx.market_adapter.round_to_tick(
+                    entry_rounded + risk_per_share, inst, "up"
+                )
             reward_per_share = target_price - entry_rounded
 
         if risk_per_share <= Decimal("0"):

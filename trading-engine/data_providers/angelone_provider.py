@@ -13,7 +13,9 @@ import json
 import logging
 import math
 import struct
+import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -56,6 +58,13 @@ ANGELONE_NSE_SCRIP_TOKENS: dict[str, dict[str, Any]] = {
     "SUNPHARMA": {"token": "3351", "symbol": "SUNPHARMA-EQ", "name": "Sun Pharmaceutical Industries Ltd.", "tick": Decimal("0.05")},
 }
 
+# Benchmark India indices supported by AngelOne Quote API
+ANGELONE_INDEX_TOKENS: dict[str, dict[str, Any]] = {
+    "NIFTY50": {"exchange": ExchangeCode.NSE, "token": "99926000", "symbol": "Nifty 50", "name": "NIFTY 50 Index", "tick": Decimal("0.05")},
+    "BANKNIFTY": {"exchange": ExchangeCode.NSE, "token": "99926009", "symbol": "Nifty Bank", "name": "NIFTY Bank Index", "tick": Decimal("0.05")},
+    "SENSEX": {"exchange": ExchangeCode.BSE, "token": "99919000", "symbol": "SENSEX", "name": "BSE SENSEX Index", "tick": Decimal("0.05")},
+}
+
 
 def generate_totp_code(secret: str) -> str:
     """Generate 6-digit TOTP code using RFC 6238 without requiring third-party libraries."""
@@ -95,6 +104,10 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self.jwt_token = jwt_token.strip()
         self._cached_jwt: str | None = None
         self._jwt_expires_at: float = 0.0
+        self._lock = threading.Lock()
+        self._quote_lock = threading.Lock()
+        self._quote_cache: dict[str, tuple[float, QuoteSnapshot]] = {}
+        self._historical_blocked_until: float = 0.0
 
     @property
     def is_configured(self) -> bool:
@@ -115,18 +128,33 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         }
 
     def _invalidate_jwt(self) -> None:
-        self._cached_jwt = None
-        self._jwt_expires_at = 0.0
-        self.jwt_token = ""
+        with self._lock:
+            self._cached_jwt = None
+            self._jwt_expires_at = 0.0
+            self.jwt_token = ""
+
+    def _refresh_jwt_if_stale(self, failed_token: str) -> str:
+        """Refresh JWT only once across concurrent callers when `failed_token` is rejected."""
+        with self._lock:
+            if self._cached_jwt and self._cached_jwt != failed_token and time.time() < self._jwt_expires_at:
+                return self._cached_jwt
+            self._cached_jwt = None
+            self._jwt_expires_at = 0.0
+            self.jwt_token = ""
+            return self._login_locked()
 
     def _ensure_jwt(self, force_refresh: bool = False) -> str:
         """Authenticate with SmartAPI and cache the active JWT token."""
-        if not force_refresh:
-            if self._cached_jwt and time.time() < self._jwt_expires_at:
-                return self._cached_jwt
-            if self.jwt_token:
-                return self.jwt_token
+        with self._lock:
+            if not force_refresh:
+                if self._cached_jwt and time.time() < self._jwt_expires_at:
+                    return self._cached_jwt
+                if self.jwt_token:
+                    return self.jwt_token
+            return self._login_locked()
 
+    def _login_locked(self) -> str:
+        """Execute AngelOne loginByPassword while holding `self._lock`."""
         if not (self.api_key and self.client_code and self.pin):
             raise ProviderUnavailableError(
                 self.provider_code,
@@ -207,100 +235,149 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     },
                 )
             )
+        for sym, meta in ANGELONE_INDEX_TOKENS.items():
+            ex: ExchangeCode = meta["exchange"]
+            instruments.append(
+                Instrument(
+                    instrument_id=f"in_{sym.lower()}",
+                    market_code=MarketCode.IN,
+                    exchange_code=ex,
+                    symbol=sym,
+                    canonical_code=f"{ex.value}:{sym}",
+                    company_name=meta["name"],
+                    asset_type=AssetType.INDEX.value,
+                    currency="INR",
+                    tick_size=meta["tick"],
+                    lot_size=1,
+                    sector="Index",
+                    provider_symbols={
+                        "angelone": meta["token"],
+                        "angelone_symbol": meta["symbol"],
+                    },
+                )
+            )
         return instruments
 
     def get_quotes(
         self, instruments: list[Instrument], *, as_of_utc: datetime | None = None
     ) -> dict[str, QuoteSnapshot]:
-        headers = self._get_auth_headers()
-        url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
-        now = datetime.now(timezone.utc)
-        snapshots: dict[str, QuoteSnapshot] = {}
+        with self._quote_lock:
+            now = datetime.now(timezone.utc)
+            now_ts = time.time()
+            snapshots: dict[str, QuoteSnapshot] = {}
+            missing_instruments: list[Instrument] = []
 
-        # Collect tokens
-        tokens_by_id = {
-            inst.instrument_id: inst.provider_symbols.get("angelone")
-            or ANGELONE_NSE_SCRIP_TOKENS.get(inst.symbol, {}).get("token")
-            for inst in instruments
-            if inst.market_code == MarketCode.IN
-        }
-        tokens = [t for t in tokens_by_id.values() if t]
-        if not tokens:
-            return {}
+            for inst in instruments:
+                if inst.market_code != MarketCode.IN:
+                    continue
+                cached = self._quote_cache.get(inst.instrument_id)
+                if cached and (now_ts - cached[0]) < 30.0:
+                    snapshots[inst.instrument_id] = cached[1]
+                else:
+                    missing_instruments.append(inst)
 
-        payload = {"mode": "FULL", "exchangeTokens": {"NSE": tokens}}
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
+            if not missing_instruments:
+                return snapshots
 
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            raise ProviderUnavailableError(
-                self.provider_code, f"Failed to fetch quotes from AngelOne SmartAPI: {e}"
-            ) from e
-
-        # Handle expired / invalid JWT token gracefully with auto re-login
-        if not data.get("status") and (
-            data.get("errorCode") == "AG8001" or "token" in str(data.get("message", "")).lower()
-        ):
-            logger.info("AngelOne JWT expired; refreshing token via TOTP...")
-            self._invalidate_jwt()
             headers = self._get_auth_headers()
+            used_token = headers["Authorization"].removeprefix("Bearer ")
+            url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
+
+            # Collect tokens grouped by exchange (NSE / BSE)
+            tokens_by_id: dict[str, str] = {}
+            exchange_tokens: dict[str, list[str]] = {}
+            for inst in missing_instruments:
+                tok = (
+                    inst.provider_symbols.get("angelone")
+                    or ANGELONE_NSE_SCRIP_TOKENS.get(inst.symbol, {}).get("token")
+                    or ANGELONE_INDEX_TOKENS.get(inst.symbol, {}).get("token")
+                )
+                if not tok:
+                    continue
+                tokens_by_id[inst.instrument_id] = tok
+                ex_key = inst.exchange_code.value if inst.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE} else "NSE"
+                exchange_tokens.setdefault(ex_key, [])
+                if tok not in exchange_tokens[ex_key]:
+                    exchange_tokens[ex_key].append(tok)
+
+            if not exchange_tokens:
+                return snapshots
+
+            payload = {"mode": "FULL", "exchangeTokens": exchange_tokens}
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
                 headers=headers,
                 method="POST",
             )
+
             try:
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
             except Exception as e:
                 raise ProviderUnavailableError(
-                    self.provider_code, f"Failed to fetch quotes from AngelOne after token refresh: {e}"
+                    self.provider_code, f"Failed to fetch quotes from AngelOne SmartAPI: {e}"
                 ) from e
 
-        data_field = data.get("data")
-        if isinstance(data_field, dict):
-            items = data_field.get("fetched", [])
-        elif isinstance(data_field, list):
-            items = data_field
-        else:
-            items = []
+            # Handle expired / invalid JWT token gracefully with single-flight auto re-login
+            if not data.get("status") and (
+                data.get("errorCode") == "AG8001" or "token" in str(data.get("message", "")).lower()
+            ):
+                logger.info("AngelOne JWT expired; refreshing token via TOTP...")
+                new_token = self._refresh_jwt_if_stale(used_token)
+                headers["Authorization"] = f"Bearer {new_token}"
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                except Exception as e:
+                    raise ProviderUnavailableError(
+                        self.provider_code, f"Failed to fetch quotes from AngelOne after token refresh: {e}"
+                    ) from e
 
-        items_by_token = {
-            str(item.get("symbolToken")): item for item in items if isinstance(item, dict)
-        }
+            data_field = data.get("data")
+            if isinstance(data_field, dict):
+                items = data_field.get("fetched", [])
+            elif isinstance(data_field, list):
+                items = data_field
+            else:
+                items = []
 
-        for inst in instruments:
-            tok = tokens_by_id.get(inst.instrument_id)
-            if not tok or tok not in items_by_token:
-                continue
-            item = items_by_token[tok]
-            ltp = Decimal(str(item.get("ltp") or item.get("close") or "0"))
-            prev_close = Decimal(str(item.get("close") or ltp))
-            vol = int(item.get("tradeVolume") or item.get("volume") or 0)
-            if ltp <= Decimal("0"):
-                continue
+            items_by_token = {
+                str(item.get("symbolToken")): item for item in items if isinstance(item, dict)
+            }
 
-            snapshots[inst.instrument_id] = QuoteSnapshot(
-                instrument_id=inst.instrument_id,
-                last_price=ltp,
-                prev_close=prev_close,
-                volume=vol,
-                quote_timestamp_utc=now,
-                fetched_at_utc=now,
-                source_provider=self.provider_code,
-                is_delayed=False,
-                delay_seconds=0,
-            )
+            for inst in missing_instruments:
+                tok = tokens_by_id.get(inst.instrument_id)
+                if not tok or tok not in items_by_token:
+                    continue
+                item = items_by_token[tok]
+                ltp = Decimal(str(item.get("ltp") or item.get("close") or "0"))
+                prev_close = Decimal(str(item.get("close") or ltp))
+                vol = int(item.get("tradeVolume") or item.get("volume") or 0)
+                if ltp <= Decimal("0"):
+                    continue
 
-        return snapshots
+                snap = QuoteSnapshot(
+                    instrument_id=inst.instrument_id,
+                    last_price=ltp,
+                    prev_close=prev_close,
+                    volume=vol,
+                    quote_timestamp_utc=now,
+                    fetched_at_utc=now,
+                    source_provider=self.provider_code,
+                    is_delayed=False,
+                    delay_seconds=0,
+                )
+                snapshots[inst.instrument_id] = snap
+                self._quote_cache[inst.instrument_id] = (now_ts, snap)
+
+            return snapshots
 
     def get_bars(
         self,
@@ -340,61 +417,72 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         }
 
         bars: list[OHLCVBar] = []
-        try:
-            headers = self._get_auth_headers()
-            url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/historical/v1/getCandleData"
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+        if time.time() >= self._historical_blocked_until:
+            try:
+                headers = self._get_auth_headers()
+                url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/historical/v1/getCandleData"
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
 
-            candles = data.get("data")
-            if isinstance(candles, list) and candles:
-                now = datetime.now(timezone.utc)
-                for row in candles:
-                    if len(row) < 6:
-                        continue
-                    ts_str = row[0]
-                    dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
-                    else:
-                        dt = dt.astimezone(timezone.utc)
+                candles = data.get("data")
+                if isinstance(candles, list) and candles:
+                    now = datetime.now(timezone.utc)
+                    for row in candles:
+                        if len(row) < 6:
+                            continue
+                        ts_str = row[0]
+                        dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=timezone.utc)
+                        else:
+                            dt = dt.astimezone(timezone.utc)
 
-                    o, h, l, c = (
-                        Decimal(str(row[1])),
-                        Decimal(str(row[2])),
-                        Decimal(str(row[3])),
-                        Decimal(str(row[4])),
-                    )
-                    v = int(row[5])
-                    if l <= Decimal("0") or h < max(o, c) or l > min(o, c):
-                        continue
-
-                    bars.append(
-                        OHLCVBar(
-                            instrument_id=instrument.instrument_id,
-                            timeframe=timeframe,
-                            bar_start_utc=dt,
-                            bar_end_utc=dt + step_delta,
-                            open=o,
-                            high=h,
-                            low=l,
-                            close=c,
-                            volume=v,
-                            is_complete=True,
-                            source_provider=self.provider_code,
-                            fetched_at_utc=now,
+                        o, h, l, c = (
+                            Decimal(str(row[1])),
+                            Decimal(str(row[2])),
+                            Decimal(str(row[3])),
+                            Decimal(str(row[4])),
                         )
+                        v = int(row[5])
+                        if l <= Decimal("0") or h < max(o, c) or l > min(o, c):
+                            continue
+
+                        bars.append(
+                            OHLCVBar(
+                                instrument_id=instrument.instrument_id,
+                                timeframe=timeframe,
+                                bar_start_utc=dt,
+                                bar_end_utc=dt + step_delta,
+                                open=o,
+                                high=h,
+                                low=l,
+                                close=c,
+                                volume=v,
+                                is_complete=True,
+                                source_provider=self.provider_code,
+                                fetched_at_utc=now,
+                            )
+                        )
+            except urllib.error.HTTPError as e:
+                if e.code == 403:
+                    self._historical_blocked_until = time.time() + 3600.0
+                    logger.info(
+                        "AngelOne getCandleData returned 403 Forbidden; caching fallback mode for 1 hour to keep scans fast."
                     )
-        except Exception as e:
-            logger.info(
-                f"AngelOne getCandleData historical endpoint unavailable for {instrument.symbol} ({e}); using live-anchored synthetic historical bars."
-            )
+                else:
+                    logger.info(
+                        f"AngelOne getCandleData historical endpoint unavailable for {instrument.symbol} ({e}); using live-anchored synthetic historical bars."
+                    )
+            except Exception as e:
+                logger.info(
+                    f"AngelOne getCandleData historical endpoint unavailable for {instrument.symbol} ({e}); using live-anchored synthetic historical bars."
+                )
 
         if not bars:
             bars = self._generate_fallback_bars(instrument, timeframe, start_utc, end_utc)

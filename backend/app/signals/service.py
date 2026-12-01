@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -110,6 +111,7 @@ class SignalsEngineHub:
         self.congress_disclosures: list[dict[str, Any]] = []
         self.outcomes: list[dict[str, Any]] = []
         self._engine = WorkflowEngine(ai_analyst=self.ai_analyst)
+        self._seed_lock = threading.Lock()
 
     def run_market_workflow(
         self,
@@ -264,17 +266,21 @@ class SignalsEngineHub:
             # Even if reports already exist, ensure disk watchlist is integrated
             self.load_scanner_watchlist_from_disk()
             return
-        for mkt in (MarketCode.IN, MarketCode.US):
-            prov = providers.get(mkt)
-            if prov is not None:
-                self.run_market_workflow(
-                    market_code=mkt,
-                    provider=prov,
-                    mode="daily",
-                    triggered_by="bootstrap",
-                    kill_switch_active=kill_switch_active,
-                )
-        self.load_scanner_watchlist_from_disk()
+        with self._seed_lock:
+            if self.workflow_reports or kill_switch_active:
+                self.load_scanner_watchlist_from_disk()
+                return
+            for mkt in (MarketCode.IN, MarketCode.US):
+                prov = providers.get(mkt)
+                if prov is not None:
+                    self.run_market_workflow(
+                        market_code=mkt,
+                        provider=prov,
+                        mode="daily",
+                        triggered_by="bootstrap",
+                        kill_switch_active=kill_switch_active,
+                    )
+            self.load_scanner_watchlist_from_disk()
 
     def list_published_signals(
         self,
