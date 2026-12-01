@@ -163,7 +163,7 @@ def authenticate_and_create_session(
     bind = db.get_bind()
     dialect_name = bind.dialect.name if bind is not None else ""
     if dialect_name == "postgresql":
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update(of=User)
 
     user = db.execute(stmt).scalar_one_or_none()
     if user is None:
