@@ -41,7 +41,16 @@ def _execute_scheduled_market_dag(
         "MARKET_DATA_PROVIDER_IN" if market_code == MarketCode.IN else "MARKET_DATA_PROVIDER_US"
     )
     provider_code = os.environ.get(provider_env_key, "mock")
-    provider = build_market_data_provider(provider_code, app_env=app_env)
+    provider_kwargs: dict[str, Any] = {}
+    if provider_code.strip().lower() in {"angelone", "smartapi"}:
+        provider_kwargs = {
+            "api_key": os.environ.get("ANGELONE_API_KEY", ""),
+            "client_code": os.environ.get("ANGELONE_CLIENT_CODE", ""),
+            "pin": os.environ.get("ANGELONE_PIN", ""),
+            "totp_secret": os.environ.get("ANGELONE_TOTP_SECRET", ""),
+            "jwt_token": os.environ.get("ANGELONE_JWT_TOKEN", ""),
+        }
+    provider = build_market_data_provider(provider_code, app_env=app_env, **provider_kwargs)
     engine = WorkflowEngine(kill_switch_checker=is_kill_switch_enabled)
     report = engine.execute_market_workflow(
         market_code=market_code,

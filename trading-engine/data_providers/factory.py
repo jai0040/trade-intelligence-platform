@@ -26,14 +26,27 @@ def build_market_data_provider(
 
     provider: MarketDataProvider
     if code == "mock":
-        provider = MockMarketDataProvider(**kwargs)
+        mock_kwargs = {
+            k: v
+            for k, v in kwargs.items()
+            if k in {"simulate_outage", "outage_reason", "simulated_delay_seconds"}
+        }
+        provider = MockMarketDataProvider(**mock_kwargs)
     elif code in {"angelone", "smartapi"}:
         from data_providers.angelone_provider import AngelOneSmartAPIProvider
-        provider = AngelOneSmartAPIProvider(**kwargs)
+
+        angel_kwargs = {
+            k: v
+            for k, v in kwargs.items()
+            if k in {"api_key", "client_code", "pin", "totp_secret", "jwt_token"}
+        }
+        provider = AngelOneSmartAPIProvider(**angel_kwargs)
     elif code in {"licensed_india", "kite", "upstox", "truedata"}:
-        provider = CommercialIndiaDataProvider(**kwargs)
+        comm_kwargs = {k: v for k, v in kwargs.items() if k in {"api_key", "base_url"}}
+        provider = CommercialIndiaDataProvider(**comm_kwargs)
     elif code in {"licensed_us", "polygon", "databento", "alpaca"}:
-        provider = CommercialUSDataProvider(**kwargs)
+        comm_kwargs = {k: v for k, v in kwargs.items() if k in {"api_key", "base_url"}}
+        provider = CommercialUSDataProvider(**comm_kwargs)
     elif code in {"dev_yahoo", "yahoo"}:
         provider = DevYahooDataProvider(app_env=env)
     else:
