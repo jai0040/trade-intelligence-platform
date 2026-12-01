@@ -165,15 +165,14 @@ def login_endpoint(
     )
 
 
-@router.post("/logout", status_code=204, response_class=Response, dependencies=[Depends(require_csrf)])
+@router.post("/logout", status_code=204, dependencies=[Depends(require_csrf)])
 def logout_endpoint(
     request: Request,
-    response: Response,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
     redis_client: Any | None = Depends(get_redis),
     settings: Settings = Depends(get_app_settings),
-) -> None:
+) -> Response:
     """Revoke current server-side session and clear auth cookies."""
     logout_session(
         db,
@@ -181,7 +180,9 @@ def logout_endpoint(
         session=auth.session,
         ip_address=extract_client_ip(request),
     )
-    _clear_auth_cookies(response, settings=settings)
+    resp = Response(status_code=204)
+    _clear_auth_cookies(resp, settings=settings)
+    return resp
 
 
 @router.get("/me", response_model=UserProfileResponse)
