@@ -60,10 +60,11 @@ import {
   type Watchlist,
 } from "@/lib/api";
 import { useRealtimeStream } from "@/lib/useRealtimeStream";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 export default function TradingIntelligenceDashboardPage() {
   const [activeNav, setActiveNav] = useState<NavSectionId>("overview");
-  const [marketScope, setMarketScope] = useState<MarketScope>("ALL");
+  const [marketScope, setMarketScope] = useState<MarketScope>(ENABLE_US_MARKET ? "ALL" : "IN");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [killSwitchEnabled, setKillSwitchEnabled] = useState(false);
@@ -88,6 +89,7 @@ export default function TradingIntelligenceDashboardPage() {
 
   const loadDashboardData = useCallback(async () => {
     setRefreshing(true);
+    const defaultMarket = ENABLE_US_MARKET ? "ALL" : "IN";
     try {
       const [
         statusRes,
@@ -105,22 +107,30 @@ export default function TradingIntelligenceDashboardPage() {
       ] = await Promise.allSettled([
         fetchMarketsStatus(),
         fetchMarketIndices("IN"),
-        fetchMarketIndices("US"),
-        fetchScannerResults({ market: "ALL", page_size: 100 }),
-        fetchSignals({ market: "ALL", page_size: 100 }),
-        fetchMarketNews("ALL"),
-        fetchCongressDisclosures(),
-        fetchPerformanceSummary("ALL"),
+        ENABLE_US_MARKET ? fetchMarketIndices("US") : Promise.resolve([] as IndexSnapshot[]),
+        fetchScannerResults({ market: defaultMarket, page_size: 100 }),
+        fetchSignals({ market: defaultMarket, page_size: 100 }),
+        fetchMarketNews(defaultMarket),
+        ENABLE_US_MARKET
+          ? fetchCongressDisclosures()
+          : Promise.resolve({ market_code: "US", stock_act_notice: "", total: 0, items: [] }),
+        fetchPerformanceSummary(defaultMarket),
         fetchWatchlists(),
         fetchNotifications(),
         fetchNotificationPreferences(),
         fetchUserPreferences(),
       ]);
 
-      if (statusRes.status === "fulfilled") setMarketStatuses(statusRes.value);
+      if (statusRes.status === "fulfilled") {
+        setMarketStatuses(
+          ENABLE_US_MARKET
+            ? statusRes.value
+            : statusRes.value.filter((m) => m.market_code === "IN")
+        );
+      }
       const mergedIndices: IndexSnapshot[] = [];
       if (inIdx.status === "fulfilled") mergedIndices.push(...inIdx.value);
-      if (usIdx.status === "fulfilled") mergedIndices.push(...usIdx.value);
+      if (ENABLE_US_MARKET && usIdx.status === "fulfilled") mergedIndices.push(...usIdx.value);
       setIndices(mergedIndices);
       if (scanRes.status === "fulfilled") setScannerHits(scanRes.value.items);
       if (sigRes.status === "fulfilled") setSignals(sigRes.value.items);
@@ -214,8 +224,9 @@ export default function TradingIntelligenceDashboardPage() {
               AI Trading Intelligence Platform
             </h1>
             <p className="text-sm text-muted-foreground">
-              Sign in with your subscriber account to access real-time India (NSE/BSE) &amp; US
-              (NASDAQ/NYSE) stock scans, risk-validated signals, TradingView charts, and AI analysis.
+              {ENABLE_US_MARKET
+                ? "Sign in with your subscriber account to access real-time India (NSE/BSE) & US (NASDAQ/NYSE) stock scans, risk-validated signals, TradingView charts, and AI analysis."
+                : "Sign in with your subscriber account to access real-time India (NSE/BSE) stock scans, risk-validated signals, TradingView charts, and AI analysis."}
             </p>
           </div>
           <div className="flex items-center justify-center gap-3">

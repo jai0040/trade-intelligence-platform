@@ -40,6 +40,7 @@ import {
   type WorkflowRunItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 type AdminTab = "overview" | "users" | "workflows" | "providers" | "plans" | "audit" | "killswitch";
 
@@ -419,14 +420,16 @@ export function SuperAdminView() {
                 <Play className="h-3.5 w-3.5" />
                 <span>Trigger India ORB</span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleTriggerWorkflow("US", "orb")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-semibold hover:bg-muted"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>Trigger US ORB</span>
-              </button>
+              {ENABLE_US_MARKET && (
+                <button
+                  type="button"
+                  onClick={() => handleTriggerWorkflow("US", "orb")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-semibold hover:bg-muted"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Trigger US ORB</span>
+                </button>
+              )}
             </div>
           </div>
 

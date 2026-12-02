@@ -29,6 +29,7 @@ import {
   type UserSubscriptionDetail,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface SubscriptionBillingViewProps {
   user: UserProfile | null;
@@ -41,7 +42,9 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
   const [payments, setPayments] = useState<PaymentHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "INR" | "USD">("ALL");
+  const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "INR" | "USD">(
+    ENABLE_US_MARKET ? "ALL" : "INR"
+  );
 
   // Checkout modal state
   const [checkoutResult, setCheckoutResult] = useState<CheckoutSessionResult | null>(null);
@@ -114,6 +117,7 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
   };
 
   const filteredPlans = plans.filter((p) => {
+    if (!ENABLE_US_MARKET && p.currency === "USD") return false;
     if (currencyFilter === "ALL") return true;
     return p.currency === currencyFilter;
   });
@@ -288,41 +292,43 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
             </p>
           </div>
           {/* Currency Toggle */}
-          <div className="flex items-center rounded-lg border border-border bg-card p-0.5 text-xs">
-            <button
-              onClick={() => setCurrencyFilter("ALL")}
-              className={cn(
-                "px-3 py-1 rounded-md font-medium transition-colors",
-                currencyFilter === "ALL"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              All Plans
-            </button>
-            <button
-              onClick={() => setCurrencyFilter("INR")}
-              className={cn(
-                "px-3 py-1 rounded-md font-medium transition-colors",
-                currencyFilter === "INR"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              India (INR / Razorpay)
-            </button>
-            <button
-              onClick={() => setCurrencyFilter("USD")}
-              className={cn(
-                "px-3 py-1 rounded-md font-medium transition-colors",
-                currencyFilter === "USD"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              US &amp; Global (USD / Stripe)
-            </button>
-          </div>
+          {ENABLE_US_MARKET && (
+            <div className="flex items-center rounded-lg border border-border bg-card p-0.5 text-xs">
+              <button
+                onClick={() => setCurrencyFilter("ALL")}
+                className={cn(
+                  "px-3 py-1 rounded-md font-medium transition-colors",
+                  currencyFilter === "ALL"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                All Plans
+              </button>
+              <button
+                onClick={() => setCurrencyFilter("INR")}
+                className={cn(
+                  "px-3 py-1 rounded-md font-medium transition-colors",
+                  currencyFilter === "INR"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                India (INR / Razorpay)
+              </button>
+              <button
+                onClick={() => setCurrencyFilter("USD")}
+                className={cn(
+                  "px-3 py-1 rounded-md font-medium transition-colors",
+                  currencyFilter === "USD"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                US &amp; Global (USD / Stripe)
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Plans Grid */}

@@ -20,6 +20,7 @@ import type {
 } from "@/lib/api";
 import type { MarketScope } from "@/components/layout/AppShell";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface OverviewViewProps {
   marketScope: MarketScope;
@@ -110,7 +111,9 @@ export function OverviewView({
           <div className="text-2xl font-bold font-mono tabular-nums">
             {performance ? `${performance.avg_realized_r_multiple}R` : "—"}
           </div>
-          <div className="text-[11px] text-muted-foreground">15 bps IN / 8 bps US cost model</div>
+          <div className="text-[11px] text-muted-foreground">
+            {ENABLE_US_MARKET ? "15 bps IN / 8 bps US cost model" : "15 bps NSE/BSE cost model"}
+          </div>
         </div>
       </section>
 

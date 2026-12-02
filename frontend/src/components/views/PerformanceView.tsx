@@ -20,19 +20,22 @@ import {
   type TradingSignalItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface PerformanceViewProps {
   marketScope: MarketScope;
 }
 
 export function PerformanceView({ marketScope }: PerformanceViewProps) {
-  const [selectedMarket, setSelectedMarket] = useState<MarketScope>(marketScope);
+  const [selectedMarket, setSelectedMarket] = useState<MarketScope>(
+    ENABLE_US_MARKET ? marketScope : "IN"
+  );
   const [summary, setSummary] = useState<PerformanceSummary | null>(null);
   const [signals, setSignals] = useState<TradingSignalItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setSelectedMarket(marketScope);
+    setSelectedMarket(ENABLE_US_MARKET ? marketScope : "IN");
   }, [marketScope]);
 
   useEffect(() => {
@@ -67,23 +70,25 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
         </div>
 
         {/* Market Filter */}
-        <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-xs font-mono">
-          {(["ALL", "IN", "US"] as const).map((scope) => (
-            <button
-              key={scope}
-              type="button"
-              onClick={() => setSelectedMarket(scope)}
-              className={cn(
-                "px-3 py-1.5 rounded-md transition-colors",
-                selectedMarket === scope
-                  ? "bg-accent/15 text-accent font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {scope === "ALL" ? "All Markets" : scope === "IN" ? "India (NSE/BSE)" : "US (NASDAQ/NYSE)"}
-            </button>
-          ))}
-        </div>
+        {ENABLE_US_MARKET && (
+          <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-xs font-mono">
+            {(["ALL", "IN", "US"] as const).map((scope) => (
+              <button
+                key={scope}
+                type="button"
+                onClick={() => setSelectedMarket(scope)}
+                className={cn(
+                  "px-3 py-1.5 rounded-md transition-colors",
+                  selectedMarket === scope
+                    ? "bg-accent/15 text-accent font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {scope === "ALL" ? "All Markets" : scope === "IN" ? "India (NSE/BSE)" : "US (NASDAQ/NYSE)"}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Statutory / Methodology Notice Box */}

@@ -23,12 +23,14 @@ import {
   type OHLCVBarItem,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface StockAnalysisViewProps {
   marketScope: MarketScope;
 }
 
 export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
+  const effectiveScope: MarketScope = ENABLE_US_MARKET ? marketScope : "IN";
   const [query, setQuery] = useState("RELIANCE");
   const [results, setResults] = useState<InstrumentSummary[]>([]);
   const [selected, setSelected] = useState<InstrumentSummary | null>(null);
@@ -40,7 +42,7 @@ export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
   const runSearch = async (q: string) => {
     if (!q.trim()) return;
     try {
-      const list = await searchInstruments(q.trim(), marketScope);
+      const list = await searchInstruments(q.trim(), effectiveScope);
       setResults(list);
       if (list.length > 0) {
         setSelected(list[0]);
@@ -51,9 +53,9 @@ export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
   };
 
   useEffect(() => {
-    runSearch(marketScope === "US" ? "TSLA" : "RELIANCE");
+    runSearch(effectiveScope === "US" ? "TSLA" : "RELIANCE");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marketScope]);
+  }, [effectiveScope]);
 
   useEffect(() => {
     if (!selected) return;
@@ -83,7 +85,9 @@ export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
             Stock Analysis &amp; TradingView Charts
           </h1>
           <p className="text-xs text-muted-foreground">
-            Search NSE/BSE (e.g. RELIANCE, M&amp;M, NIFTYBEES) or NASDAQ/NYSE (e.g. TSLA, NVDA, BRK.B)
+            {ENABLE_US_MARKET
+              ? "Search NSE/BSE (e.g. RELIANCE, M&M, NIFTYBEES) or NASDAQ/NYSE (e.g. TSLA, NVDA, BRK.B)"
+              : "Search NSE/BSE equities & indices (e.g. RELIANCE, TCS, INFY, HDFCBANK, KOTAKBANK)"}
           </p>
         </div>
 
@@ -100,7 +104,7 @@ export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Ticker (M&M, BRK.B...)"
+              placeholder={ENABLE_US_MARKET ? "Ticker (M&M, BRK.B...)" : "Ticker (RELIANCE, TCS...)"}
               className="pl-8 pr-3 py-1.5 rounded-lg border border-border bg-card text-xs outline-none focus:border-accent"
             />
           </div>

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Bot, Send, ShieldCheck } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import { queryAIAnalyst } from "@/lib/api";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface AIAnalystViewProps {
   marketScope: MarketScope;
@@ -16,11 +17,17 @@ interface QAEntry {
   scope: string;
 }
 
-const QUICK_PROMPTS = [
-  "Summarize the highest-quality setups right now",
-  "Compare risk/reward ratios on today's India setups",
-  "What are the top US breakout opportunities?",
-];
+const QUICK_PROMPTS = ENABLE_US_MARKET
+  ? [
+      "Summarize the highest-quality setups right now",
+      "Compare risk/reward ratios on today's India setups",
+      "What are the top US breakout opportunities?",
+    ]
+  : [
+      "Summarize the highest-quality India setups right now",
+      "Compare risk/reward ratios on today's NSE setups",
+      "Which Indian stocks have the strongest momentum today?",
+    ];
 
 export function AIAnalystView({ marketScope }: AIAnalystViewProps) {
   const [question, setQuestion] = useState("");
@@ -89,7 +96,11 @@ export function AIAnalystView({ marketScope }: AIAnalystViewProps) {
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about active India/US setups, R:R geometry, or catalysts..."
+          placeholder={
+            ENABLE_US_MARKET
+              ? "Ask about active India/US setups, R:R geometry, or catalysts..."
+              : "Ask about active India NSE/BSE setups, R:R geometry, or catalysts..."
+          }
           className="flex-1 rounded-xl border border-border bg-card px-4 py-2.5 text-sm outline-none focus:border-accent"
         />
         <button

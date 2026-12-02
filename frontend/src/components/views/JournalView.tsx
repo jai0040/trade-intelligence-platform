@@ -23,6 +23,7 @@ import {
   type JournalStats,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 const PRESET_EMOTIONS = [
   "FOLLOWED_PLAN",
@@ -93,7 +94,7 @@ export function JournalView() {
     setInstrumentQuery(val);
     if (val.trim().length >= 1) {
       try {
-        const matches = await searchInstruments(val.trim());
+        const matches = await searchInstruments(val.trim(), ENABLE_US_MARKET ? "ALL" : "IN");
         setInstrumentMatches(matches.slice(0, 5));
       } catch {
         setInstrumentMatches([]);
@@ -226,13 +227,15 @@ export function JournalView() {
             </div>
             <div className="text-[10px] text-muted-foreground">Closed NSE/BSE</div>
           </div>
-          <div className="rounded-xl border border-border bg-card p-4 space-y-1">
-            <div className="text-[11px] text-muted-foreground">Realized P&amp;L (USD)</div>
-            <div className={cn("text-xl font-bold", Number(stats.total_realized_pnl_usd) >= 0 ? "text-emerald-400" : "text-red-400")}>
-              {formatCurrencyPrice(stats.total_realized_pnl_usd, "USD")}
+          {ENABLE_US_MARKET && (
+            <div className="rounded-xl border border-border bg-card p-4 space-y-1">
+              <div className="text-[11px] text-muted-foreground">Realized P&amp;L (USD)</div>
+              <div className={cn("text-xl font-bold", Number(stats.total_realized_pnl_usd) >= 0 ? "text-emerald-400" : "text-red-400")}>
+                {formatCurrencyPrice(stats.total_realized_pnl_usd, "USD")}
+              </div>
+              <div className="text-[10px] text-muted-foreground">Closed US</div>
             </div>
-            <div className="text-[10px] text-muted-foreground">Closed US</div>
-          </div>
+          )}
           <div className="rounded-xl border border-border bg-card p-4 space-y-1">
             <div className="text-[11px] text-muted-foreground">Profit Factor</div>
             <div className="text-xl font-bold">
@@ -423,15 +426,17 @@ export function JournalView() {
             <option value="BUY">BUY Only</option>
             <option value="SELL">SELL Only</option>
           </select>
-          <select
-            value={currencyFilter}
-            onChange={(e) => setCurrencyFilter(e.target.value)}
-            className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-mono"
-          >
-            <option value="">All Currencies</option>
-            <option value="INR">INR (₹)</option>
-            <option value="USD">USD ($)</option>
-          </select>
+          {ENABLE_US_MARKET && (
+            <select
+              value={currencyFilter}
+              onChange={(e) => setCurrencyFilter(e.target.value)}
+              className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-mono"
+            >
+              <option value="">All Currencies</option>
+              <option value="INR">INR (₹)</option>
+              <option value="USD">USD ($)</option>
+            </select>
+          )}
         </div>
         <span className="text-xs text-muted-foreground font-mono">
           Showing {entries.length} trade record(s)

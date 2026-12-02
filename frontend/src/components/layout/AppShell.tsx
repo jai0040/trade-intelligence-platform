@@ -32,6 +32,7 @@ import {
 import type { UserProfile } from "@/lib/api";
 import type { StreamConnectionState } from "@/lib/useRealtimeStream";
 import { cn, formatMarketClock } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { ComplianceModal } from "@/components/legal/ComplianceModal";
 
 export type MarketScope = "ALL" | "IN" | "US";
@@ -133,14 +134,15 @@ export function AppShell({
     document.documentElement.classList.toggle("dark", next === "dark");
   };
 
-  const visibleNav = SUBSCRIBER_NAV.filter(
-    (item) => !item.adminOnly || user?.role === "super_admin" || user?.role === "admin"
-  );
+  const visibleNav = SUBSCRIBER_NAV.filter((item) => {
+    if (!ENABLE_US_MARKET && item.id === "us-market") return false;
+    return !item.adminOnly || user?.role === "super_admin" || user?.role === "admin";
+  });
 
   const handleNavSelect = (id: NavSectionId) => {
     onNavChange(id);
     if (id === "india-market") onMarketScopeChange("IN");
-    if (id === "us-market") onMarketScopeChange("US");
+    if (ENABLE_US_MARKET && id === "us-market") onMarketScopeChange("US");
     setMobileMenuOpen(false);
   };
 
@@ -156,7 +158,7 @@ export function AppShell({
             <div>
               <div className="text-sm font-semibold tracking-tight">TradeIntel AI</div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Multi-Market SaaS
+                {ENABLE_US_MARKET ? "Multi-Market SaaS" : "India Equity SaaS"}
               </div>
             </div>
           </div>
@@ -289,36 +291,45 @@ export function AppShell({
             </button>
 
             {/* Persistent Market Switcher */}
-            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
-              {(["ALL", "IN", "US"] as const).map((scope) => (
-                <button
-                  key={scope}
-                  type="button"
-                  onClick={() => onMarketScopeChange(scope)}
-                  className={cn(
-                    "px-2.5 sm:px-3 py-1.5 rounded-md font-medium transition-colors",
-                    marketScope === scope
-                      ? "bg-card text-foreground shadow-sm border border-border"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {scope === "ALL" ? "All Markets" : scope === "IN" ? "India" : "US"}
-                </button>
-              ))}
-            </div>
+            {ENABLE_US_MARKET ? (
+              <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                {(["ALL", "IN", "US"] as const).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    onClick={() => onMarketScopeChange(scope)}
+                    className={cn(
+                      "px-2.5 sm:px-3 py-1.5 rounded-md font-medium transition-colors",
+                      marketScope === scope
+                        ? "bg-card text-foreground shadow-sm border border-border"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {scope === "ALL" ? "All Markets" : scope === "IN" ? "India" : "US"}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-medium text-foreground shadow-sm">
+                <TrendingUp className="h-3.5 w-3.5 text-accent" />
+                <span>India Market (NSE/BSE)</span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Dual Market Clock Pills */}
+            {/* Market Clock Pills */}
             <div className="hidden xl:flex items-center gap-2 text-xs font-mono tabular-nums">
               <div className="px-2.5 py-1 rounded-md bg-muted/60 border border-border flex items-center gap-1.5">
                 <span className="text-muted-foreground">IST</span>
                 <span className="text-foreground">{clocks.ist}</span>
               </div>
-              <div className="px-2.5 py-1 rounded-md bg-muted/60 border border-border flex items-center gap-1.5">
-                <span className="text-muted-foreground">ET</span>
-                <span className="text-foreground">{clocks.et}</span>
-              </div>
+              {ENABLE_US_MARKET && (
+                <div className="px-2.5 py-1 rounded-md bg-muted/60 border border-border flex items-center gap-1.5">
+                  <span className="text-muted-foreground">ET</span>
+                  <span className="text-foreground">{clocks.et}</span>
+                </div>
+              )}
             </div>
 
             {/* Stream Status Pill */}

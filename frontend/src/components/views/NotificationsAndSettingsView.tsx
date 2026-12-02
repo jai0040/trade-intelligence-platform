@@ -14,6 +14,7 @@ import {
   type UserProfile,
 } from "@/lib/api";
 import { cn, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface NotificationsViewProps {
   notifications: NotificationItem[];
@@ -221,26 +222,30 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
             />
           </div>
-          <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Default US Budget (USD)</label>
-            <input
-              type="number"
-              step="0.01"
-              value={budgetUsd}
-              onChange={(e) => setBudgetUsd(e.target.value)}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Default US Max Loss (USD)</label>
-            <input
-              type="number"
-              step="0.01"
-              value={maxLossUsd}
-              onChange={(e) => setMaxLossUsd(e.target.value)}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-            />
-          </div>
+          {ENABLE_US_MARKET && (
+            <>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Default US Budget (USD)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={budgetUsd}
+                  onChange={(e) => setBudgetUsd(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Default US Max Loss (USD)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={maxLossUsd}
+                  onChange={(e) => setMaxLossUsd(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {savedMsg && <p className="text-xs text-emerald-400">{savedMsg}</p>}

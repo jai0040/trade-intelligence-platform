@@ -5,6 +5,7 @@ import { AlertTriangle, ExternalLink, Landmark, Newspaper } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import type { CongressDisclosureItem, MarketNewsItem } from "@/lib/api";
 import { cn, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface NewsAndDisclosuresViewProps {
   marketScope: MarketScope;
@@ -19,10 +20,11 @@ export function NewsAndDisclosuresView({
   disclosures,
   stockActNotice,
 }: NewsAndDisclosuresViewProps) {
-  const scopedNews = news.filter(
-    (n) => marketScope === "ALL" || n.market_code === marketScope
-  );
-  const showCongress = marketScope === "ALL" || marketScope === "US";
+  const scopedNews = news.filter((n) => {
+    if (!ENABLE_US_MARKET && n.market_code !== "IN") return false;
+    return marketScope === "ALL" || n.market_code === marketScope;
+  });
+  const showCongress = ENABLE_US_MARKET && (marketScope === "ALL" || marketScope === "US");
 
   return (
     <div className="space-y-6">
@@ -33,7 +35,9 @@ export function NewsAndDisclosuresView({
             Market News &amp; Regulatory Filings
           </h1>
           <p className="text-xs text-muted-foreground">
-            India NSE/BSE corporate announcements and US SEC EDGAR 8-K filings
+            {ENABLE_US_MARKET
+              ? "India NSE/BSE corporate announcements and US SEC EDGAR 8-K filings"
+              : "India NSE/BSE corporate announcements and exchange market updates"}
           </p>
         </div>
 
