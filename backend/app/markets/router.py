@@ -101,12 +101,12 @@ def search_instruments_endpoint(
 def get_instrument_bars_endpoint(
     instrument_id: str,
     request: Request,
-    timeframe: Literal["1m", "5m", "15m", "1d"] = Query(default="5m"),
+    timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "1d"] = Query(default="5m"),
     limit: int = Query(default=200, ge=10, le=1000),
     _auth: AuthContext = Depends(get_current_auth),
     settings: Settings = Depends(get_app_settings),
 ) -> InstrumentBarsResponse:
-    """Return ordered completed OHLCV bars with provenance and freshness metadata."""
+    """Return ordered OHLCV bars (including active live forming candle) with freshness metadata."""
     payload = fetch_instrument_bars(
         instrument_id,
         timeframe=timeframe,

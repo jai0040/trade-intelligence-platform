@@ -285,7 +285,9 @@ def fetch_instrument_bars(
     if target is None or provider is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
 
-    lookback_days = 150 if timeframe == "1d" else 7
+    lookback_days = (
+        150 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
+    )
     start_utc = now - timedelta(days=lookback_days)
     t0 = time.perf_counter()
     try:
@@ -306,9 +308,82 @@ def fetch_instrument_bars(
             details={"provider": provider.provider_code},
         ) from exc
 
-    completed = filter_completed_bars(raw_bars, as_of_utc=now)[-limit:]
+    # Include completed bars + any active forming intraday bar, then overlay live quote LTP
+    ordered_bars = sorted(raw_bars, key=lambda b: b.bar_start_utc)
+    chart_bars = [
+        {
+            "bar_start_utc": b.bar_start_utc,
+            "bar_end_utc": b.bar_end_utc,
+            "open": b.open,
+            "high": b.high,
+            "low": b.low,
+            "close": b.close,
+            "volume": b.volume,
+            "is_complete": b.bar_end_utc <= now,
+        }
+        for b in ordered_bars
+        if b.bar_start_utc <= now
+    ][-limit:]
+
+    q = quotes.get(target.instrument_id)
+    if q is not None and q.last_price > Decimal("0") and timeframe != "1d":
+        step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
+        adapter = get_market_adapter(target.market_code)
+        is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
+            target.exchange_code, now
+        )
+        if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
+            last_bar = chart_bars[-1]
+            last_bar["close"] = q.last_price
+            last_bar["high"] = max(last_bar["high"], q.last_price)
+            last_bar["low"] = min(last_bar["low"], q.last_price)
+            last_bar["is_complete"] = False
+        elif is_market_open:
+            tz = adapter.local_timezone()
+            now_local = now.astimezone(tz)
+            sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
+            now_min = now_local.hour * 60 + now_local.minute
+            if now_min >= sess_open_min:
+                bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
+                bucket_start_local = now_local.replace(
+                    hour=(sess_open_min + bucket_offset) // 60,
+                    minute=(sess_open_min + bucket_offset) % 60,
+                    second=0,
+                    microsecond=0,
+                )
+                bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
+                bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
+                if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
+                    prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
+                    chart_bars.append(
+                        {
+                            "bar_start_utc": bucket_start_utc,
+                            "bar_end_utc": bucket_end_utc,
+                            "open": prev_close_bar,
+                            "high": max(prev_close_bar, q.last_price),
+                            "low": min(prev_close_bar, q.last_price),
+                            "close": q.last_price,
+                            "volume": 0,
+                            "is_complete": False,
+                        }
+                    )
+                    chart_bars = chart_bars[-limit:]
+
+    live_quote_payload: dict[str, Any] | None = None
+    if q is not None:
+        chg = q.last_price - q.prev_close
+        chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
+        live_quote_payload = {
+            "last_price": q.last_price,
+            "prev_close": q.prev_close,
+            "change": chg,
+            "change_pct": chg_pct.quantize(Decimal("0.01")),
+            "volume": q.volume,
+            "quote_timestamp_utc": q.quote_timestamp_utc,
+        }
+
     freshness = evaluate_quote_freshness(
-        quotes.get(target.instrument_id),
+        q,
         provider_code=provider.provider_code,
         now_utc=now,
         max_age_seconds=settings.quote_stale_threshold_seconds,
@@ -329,7 +404,7 @@ def fetch_instrument_bars(
         },
         "timeframe": timeframe,
         "source_provider": provider.provider_code,
-        "bar_count": len(completed),
+        "bar_count": len(chart_bars),
         "data_freshness": {
             "provider": freshness.provider,
             "status": freshness.status.value,
@@ -338,17 +413,6 @@ def fetch_instrument_bars(
             "is_stale": freshness.is_stale,
             "stale_reason": freshness.stale_reason,
         },
-        "bars": [
-            {
-                "bar_start_utc": b.bar_start_utc,
-                "bar_end_utc": b.bar_end_utc,
-                "open": b.open,
-                "high": b.high,
-                "low": b.low,
-                "close": b.close,
-                "volume": b.volume,
-                "is_complete": b.is_complete,
-            }
-            for b in completed
-        ],
+        "live_quote": live_quote_payload,
+        "bars": chart_bars,
     }

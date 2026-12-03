@@ -8,7 +8,9 @@ import {
   Calculator,
   Check,
   Copy,
+  ExternalLink,
   FileText,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   X,
@@ -19,7 +21,7 @@ const CandlestickSignalChart = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-[340px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">
+      <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">
         Loading interactive chart...
       </div>
     ),
@@ -28,21 +30,39 @@ const CandlestickSignalChart = dynamic(
 import {
   calculatePositionSize,
   fetchInstrumentBars,
+  type ChartTimeframe,
+  type LiveQuoteSnapshot,
   type OHLCVBarItem,
   type TradingSignalItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
+import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface SignalDetailPanelProps {
   signal: TradingSignalItem;
   onClose: () => void;
 }
 
+const TIMEFRAMES: ChartTimeframe[] = ["1m", "5m", "10m", "15m", "30m", "1h", "1d"];
+
+const TV_INTERVAL_MAP: Record<ChartTimeframe, string> = {
+  "1m": "1",
+  "5m": "5",
+  "10m": "10",
+  "15m": "15",
+  "30m": "30",
+  "1h": "60",
+  "1d": "D",
+};
+
 export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
-  const [chartView, setChartView] = useState<"tradingview" | "levels">("levels");
-  const [timeframe, setTimeframe] = useState<"1d" | "15m" | "5m">("5m");
+  const canEmbedTradingView = ENABLE_US_MARKET && signal.market_code === "US";
+  const [chartView, setChartView] = useState<"levels" | "tradingview">("levels");
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
   const [bars, setBars] = useState<OHLCVBarItem[]>([]);
+  const [liveQuote, setLiveQuote] = useState<LiveQuoteSnapshot | null>(null);
   const [barsLoading, setBarsLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [barsError, setBarsError] = useState<string | null>(null);
   const [copiedTicket, setCopiedTicket] = useState(false);
 
@@ -58,25 +78,51 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const [sizingError, setSizingError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    setBarsLoading(true);
+    if (!canEmbedTradingView && chartView === "tradingview") {
+      setChartView("levels");
+    }
+  }, [canEmbedTradingView, chartView]);
+
+  const loadBars = async (isInitial: boolean, isCancelled: () => boolean) => {
+    if (isInitial) {
+      setBarsLoading(true);
+    } else {
+      setRefreshing(true);
+    }
     setBarsError(null);
-    fetchInstrumentBars(signal.instrument_id, timeframe, 120)
-      .then((res) => {
-        if (active) setBars(res.bars);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setBars([]);
-          setBarsError(err instanceof Error ? err.message : "Bars unavailable");
-        }
-      })
-      .finally(() => {
-        if (active) setBarsLoading(false);
-      });
+    try {
+      const res = await fetchInstrumentBars(signal.instrument_id, timeframe, 180);
+      if (!isCancelled()) {
+        setBars(res.bars);
+        setLiveQuote(res.live_quote ?? null);
+      }
+    } catch (err: unknown) {
+      if (!isCancelled() && isInitial) {
+        setBars([]);
+        setBarsError(err instanceof Error ? err.message : "Bars unavailable");
+      }
+    } finally {
+      if (!isCancelled()) {
+        setBarsLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    loadBars(true, () => cancelled);
+
+    // Live auto-refresh every 5 seconds for real-time market updates
+    const intervalId = setInterval(() => {
+      loadBars(false, () => cancelled);
+    }, 5000);
+
     return () => {
-      active = false;
+      cancelled = true;
+      clearInterval(intervalId);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signal.instrument_id, timeframe]);
 
   const handleCalculateSize = async (e: React.FormEvent) => {
@@ -114,17 +160,22 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   };
 
   const tm = signal.timemachine_summary as Record<string, string | number> | undefined;
+  const tradingViewExternalUrl = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(
+    signal.canonical_code
+  )}`;
+  const liveChange = liveQuote ? Number(liveQuote.change) : 0;
+  const liveChangePct = liveQuote ? Number(liveQuote.change_pct) : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-2 sm:p-4 lg:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-2 sm:p-4 lg:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-7xl max-h-[94vh] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[1440px] max-h-[95vh] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Sticky Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 bg-card/70 backdrop-blur-sm shrink-0">
+        <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-3.5 bg-card/70 backdrop-blur-sm shrink-0">
           <div className="flex items-center gap-3 flex-wrap">
             <span
               className={cn(
@@ -146,7 +197,10 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
               RISK: {signal.risk_validation_status}
             </span>
             <span className="text-xs text-muted-foreground hidden sm:inline">
-              {signal.company_name} • {signal.data_source_provider === "angelone" ? "AngelOne Live" : "Data Provider: " + signal.data_source_provider}
+              {signal.company_name} •{" "}
+              {signal.data_source_provider === "angelone"
+                ? "AngelOne Live"
+                : "Data Provider: " + signal.data_source_provider}
             </span>
           </div>
 
@@ -157,7 +211,11 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                 onClick={copyTicket}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-medium hover:bg-muted transition-colors"
               >
-                {copiedTicket ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedTicket ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
                 <span>{copiedTicket ? "Ticket Copied" : "Copy Ticket"}</span>
               </button>
             )}
@@ -172,164 +230,299 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
           </div>
         </div>
 
-        {/* Scrollable 2-Column Workstation Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* LEFT COLUMN: Chart, Levels & Execution Tools (7 Cols) */}
-            <div className="lg:col-span-7 space-y-4">
-              {/* Exact Levels Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums">
-                <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
-                  <div className="text-[11px] text-muted-foreground uppercase font-medium">Entry Price</div>
-                  <div className="text-base font-bold text-sky-400 mt-0.5">
-                    {formatCurrencyPrice(signal.entry_price, signal.currency)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
-                  <div className="text-[11px] text-muted-foreground uppercase font-medium">Stop-Loss</div>
-                  <div className="text-base font-bold text-red-400 mt-0.5">
-                    {formatCurrencyPrice(signal.stop_loss, signal.currency)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
-                  <div className="text-[11px] text-muted-foreground uppercase font-medium">Target Price</div>
-                  <div className="text-base font-bold text-emerald-400 mt-0.5">
-                    {formatCurrencyPrice(signal.target_price, signal.currency)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
-                  <div className="text-[11px] text-muted-foreground uppercase font-medium">Risk / Reward</div>
-                  <div className="text-base font-bold text-foreground mt-0.5">{signal.risk_reward_ratio}R</div>
-                </div>
+        {/* Scrollable Full-Width Chart Top -> Diagnostics Below */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          {/* Exact Levels + Live Market Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 font-mono tabular-nums">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 shadow-sm">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium flex items-center justify-between">
+                <span>Live Market LTP</span>
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              </div>
+              <div className="text-base font-bold text-foreground mt-0.5 flex items-baseline gap-2 flex-wrap">
+                <span>
+                  {liveQuote
+                    ? formatCurrencyPrice(liveQuote.last_price, signal.currency)
+                    : bars.length > 0
+                      ? formatCurrencyPrice(bars[bars.length - 1].close, signal.currency)
+                      : "—"}
+                </span>
+                {liveQuote && (
+                  <span
+                    className={cn(
+                      "text-[11px] font-semibold",
+                      liveChange >= 0 ? "text-emerald-400" : "text-red-400"
+                    )}
+                  >
+                    {liveChange >= 0 ? "+" : ""}
+                    {liveChangePct.toFixed(2)}%
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium">Entry Price</div>
+              <div className="text-base font-bold text-sky-400 mt-0.5">
+                {formatCurrencyPrice(signal.entry_price, signal.currency)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium">Stop-Loss</div>
+              <div className="text-base font-bold text-red-400 mt-0.5">
+                {formatCurrencyPrice(signal.stop_loss, signal.currency)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium">Target Price</div>
+              <div className="text-base font-bold text-emerald-400 mt-0.5">
+                {formatCurrencyPrice(signal.target_price, signal.currency)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium">Risk / Reward</div>
+              <div className="text-base font-bold text-foreground mt-0.5">{signal.risk_reward_ratio}R</div>
+            </div>
+          </div>
+
+          {/* FULL-WIDTH LARGER INTERACTIVE CHART */}
+          <section className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-sm">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div>
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <span>Interactive Chart &amp; Levels</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-400">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    REAL-TIME 5S
+                  </span>
+                </h3>
+                <p className="text-[11px] text-muted-foreground">
+                  {chartView === "levels"
+                    ? "Live exchange OHLCV candles with AngelOne real-time LTP sync + Entry, Stop-Loss & Target overlays"
+                    : "TradingView live feed with real-time exchange candles"}
+                </p>
               </div>
 
-              {/* Interactive Chart & Levels */}
-              <section className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold flex items-center gap-1.5">
-                      Interactive Chart &amp; Levels
-                    </h3>
-                    <p className="text-[11px] text-muted-foreground">
-                      {chartView === "levels"
-                        ? "Completed bars with Entry, Stop-Loss & Target overlays"
-                        : "TradingView live cloud feed with real-time exchange candles"}
-                    </p>
+              <div className="flex items-center flex-wrap gap-2">
+                {canEmbedTradingView && (
+                  <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setChartView("levels")}
+                      className={cn(
+                        "px-2.5 py-1 rounded transition-colors font-medium",
+                        chartView === "levels"
+                          ? "bg-accent text-accent-foreground shadow-sm font-semibold"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      Signals &amp; Levels
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartView("tradingview")}
+                      className={cn(
+                        "px-2.5 py-1 rounded flex items-center gap-1 transition-colors font-medium",
+                        chartView === "tradingview"
+                          ? "bg-accent text-accent-foreground shadow-sm font-semibold"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      TradingView Live
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
-                      <button
-                        type="button"
-                        onClick={() => setChartView("levels")}
-                        className={cn(
-                          "px-2.5 py-1 rounded transition-colors font-medium flex items-center gap-1",
-                          chartView === "levels"
-                            ? "bg-accent text-accent-foreground shadow-sm font-semibold"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        Signals &amp; Levels
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChartView("tradingview")}
-                        className={cn(
-                          "px-2.5 py-1 rounded flex items-center gap-1 transition-colors font-medium",
-                          chartView === "tradingview"
-                            ? "bg-accent text-accent-foreground shadow-sm font-semibold"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        TradingView Live
-                      </button>
-                    </div>
+                )}
 
-                    <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
-                      {(["5m", "15m", "1d"] as const).map((tf) => (
-                        <button
-                          key={tf}
-                          type="button"
-                          onClick={() => setTimeframe(tf)}
-                          className={cn(
-                            "px-2 py-1 rounded",
-                            timeframe === tf
-                              ? "bg-card text-foreground shadow-sm font-semibold"
-                              : "text-muted-foreground hover:text-foreground"
-                          )}
-                        >
-                          {tf}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+                  {TIMEFRAMES.map((tf) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setTimeframe(tf)}
+                      className={cn(
+                        "px-2.5 py-1 rounded transition-colors",
+                        timeframe === tf
+                          ? "bg-accent text-accent-foreground shadow-sm font-semibold"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {tf}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Level Summary HUD Bar */}
-                <div className="flex items-center gap-2 flex-wrap py-2 px-3 rounded-lg bg-muted/40 border border-border text-xs font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-sky-400"></span>
-                    <span className="text-muted-foreground text-[10px] font-semibold">ENTRY:</span>
-                    <span className="text-sky-300 font-bold">{formatCurrencyPrice(signal.entry_price, signal.currency)}</span>
-                  </div>
-                  <span className="text-muted-foreground/30">•</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-red-400"></span>
-                    <span className="text-muted-foreground text-[10px] font-semibold">STOP-LOSS:</span>
-                    <span className="text-red-300 font-bold">{formatCurrencyPrice(signal.stop_loss, signal.currency)}</span>
-                  </div>
-                  <span className="text-muted-foreground/30">•</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    <span className="text-muted-foreground text-[10px] font-semibold">TARGET:</span>
-                    <span className="text-emerald-300 font-bold">{formatCurrencyPrice(signal.target_price, signal.currency)}</span>
-                  </div>
-                  <span className="text-muted-foreground/30">•</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-muted-foreground text-[10px] font-semibold">R:R:</span>
-                    <span className="text-foreground font-bold">{signal.risk_reward_ratio}R</span>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => loadBars(false, () => false)}
+                  title="Refresh live quote & candles"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin text-accent")} />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
 
-                <div className="relative rounded-xl overflow-hidden">
-                  {chartView === "tradingview" ? (
-                    <TradingViewWidget
-                      key={`${signal.canonical_code}-${timeframe}`}
-                      symbol={signal.canonical_code}
-                      height={460}
-                      interval={timeframe === "1d" ? "D" : timeframe === "15m" ? "15" : "5"}
-                    />
-                  ) : barsLoading ? (
-                    <div className="h-[460px] flex items-center justify-center text-xs text-muted-foreground bg-[#131722] rounded-xl border border-border">
-                      Loading completed OHLCV bars...
-                    </div>
-                  ) : barsError ? (
-                    <div className="h-[460px] flex items-center justify-center gap-2 text-xs text-amber-400 bg-[#131722] rounded-xl border border-border">
-                      <AlertCircle className="h-4 w-4" />
-                      <span>{barsError}</span>
-                    </div>
-                  ) : (
-                    <CandlestickSignalChart
-                      bars={bars}
-                      entryPrice={Number(signal.entry_price)}
-                      stopLoss={Number(signal.stop_loss)}
-                      targetPrice={Number(signal.target_price)}
-                      currency={signal.currency}
-                      height={460}
-                    />
-                  )}
+                <a
+                  href={tradingViewExternalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open full chart on TradingView.com (NSE embeds are restricted on third-party sites)"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs font-mono text-sky-400 hover:bg-muted transition-colors"
+                >
+                  <span>Open TradingView</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+
+            {/* Level Summary HUD Bar */}
+            <div className="flex items-center gap-2.5 flex-wrap py-2 px-3 rounded-lg bg-muted/40 border border-border text-xs font-mono">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
+                <span className="text-muted-foreground text-[10px] font-semibold">ENTRY:</span>
+                <span className="text-sky-300 font-bold">
+                  {formatCurrencyPrice(signal.entry_price, signal.currency)}
+                </span>
+              </div>
+              <span className="text-muted-foreground/30">•</span>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-400" />
+                <span className="text-muted-foreground text-[10px] font-semibold">STOP-LOSS:</span>
+                <span className="text-red-300 font-bold">
+                  {formatCurrencyPrice(signal.stop_loss, signal.currency)}
+                </span>
+              </div>
+              <span className="text-muted-foreground/30">•</span>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span className="text-muted-foreground text-[10px] font-semibold">TARGET:</span>
+                <span className="text-emerald-300 font-bold">
+                  {formatCurrencyPrice(signal.target_price, signal.currency)}
+                </span>
+              </div>
+              <span className="text-muted-foreground/30">•</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground text-[10px] font-semibold">R:R:</span>
+                <span className="text-foreground font-bold">{signal.risk_reward_ratio}R</span>
+              </div>
+            </div>
+
+            <div className="relative rounded-xl overflow-hidden">
+              {chartView === "tradingview" && canEmbedTradingView ? (
+                <TradingViewWidget
+                  key={`${signal.canonical_code}-${timeframe}`}
+                  symbol={signal.canonical_code}
+                  height={560}
+                  interval={TV_INTERVAL_MAP[timeframe]}
+                />
+              ) : barsLoading ? (
+                <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground bg-[#131722] rounded-xl border border-border">
+                  Loading live OHLCV candles...
                 </div>
-                
-                <div className="text-[11px] text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 flex items-center justify-between">
-                  <span>
-                    {chartView === "levels"
-                      ? "🎯 Signals & Levels: Plots completed bars with algorithmic Entry, Stop-Loss, and Target price lines."
-                      : "⚡ Live TradingView Feed: Real-time live exchange candles. Switch to 'Signals & Levels' to view exact overlays."}
+              ) : barsError ? (
+                <div className="h-[560px] flex items-center justify-center gap-2 text-xs text-amber-400 bg-[#131722] rounded-xl border border-border">
+                  <AlertCircle className="h-4 w-4" />
+                  <span>{barsError}</span>
+                </div>
+              ) : (
+                <CandlestickSignalChart
+                  bars={bars}
+                  symbolKey={signal.instrument_id}
+                  timeframe={timeframe}
+                  entryPrice={Number(signal.entry_price)}
+                  stopLoss={Number(signal.stop_loss)}
+                  targetPrice={Number(signal.target_price)}
+                  currency={signal.currency}
+                  height={560}
+                  isLive={true}
+                />
+              )}
+            </div>
+
+            <div className="text-[11px] text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+              <span>
+                AngelOne Live Feed ({timeframe}): Plots real-time candles &amp; volume with algorithmic Entry, Stop-Loss, and Target overlays.
+              </span>
+              <span className="font-mono text-[10px]">
+                Signal generated: {formatUtcTimestamp(signal.generated_at_utc)}
+                {liveQuote ? ` • Quote: ${formatUtcTimestamp(liveQuote.quote_timestamp_utc)}` : ""}
+              </span>
+            </div>
+          </section>
+
+          {/* BELOW GRAPH: Setup Quality Score & Time Machine Diagnostics */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* Setup Quality Score Card */}
+            <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Setup Quality Score</h3>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl font-mono font-bold text-accent">
+                    {signal.confidence_score}
                   </span>
-                  <span className="font-mono text-[10px]">As of {formatUtcTimestamp(signal.generated_at_utc)}</span>
+                  <span className="text-xs text-muted-foreground font-mono">/100</span>
                 </div>
-              </section>
+              </div>
+              <p className="text-[11px] text-muted-foreground">{signal.confidence_label}</p>
+              <div className="space-y-2.5 pt-1">
+                {Object.entries(signal.confidence_breakdown?.components ?? {}).map(([key, comp]) => {
+                  const pct = Math.min(100, Math.round((comp.score / comp.max) * 100));
+                  return (
+                    <div key={key} className="space-y-1 text-xs">
+                      <div className="flex justify-between font-mono">
+                        <span className="capitalize text-muted-foreground">
+                          {key.replaceAll("_", " ")}
+                        </span>
+                        <span className="font-semibold">
+                          {comp.score}/{comp.max}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                        <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
+            {/* Time Machine Diagnostics */}
+            <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
+              <h3 className="text-sm font-semibold">Time Machine Diagnostics</h3>
+              {tm ? (
+                <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <div className="text-muted-foreground text-[11px]">MC Target Reach</div>
+                    <div className="text-lg font-bold text-emerald-400 mt-0.5">
+                      {tm.mc_target_hit_prob_pct}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <div className="text-muted-foreground text-[11px]">MC Stop Hit</div>
+                    <div className="text-lg font-bold text-red-400 mt-0.5">
+                      {tm.mc_stop_hit_prob_pct}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <div className="text-muted-foreground text-[11px]">Expected R</div>
+                    <div className="text-lg font-bold mt-0.5">{tm.expected_r_multiple}R</div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <div className="text-muted-foreground text-[11px]">Session 5m Bars</div>
+                    <div className="text-lg font-bold mt-0.5">{tm.session_5m_bars_used} bars</div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No Time Machine replay available.</p>
+              )}
+              <p className="text-[10px] text-muted-foreground leading-relaxed pt-1">
+                Statistical simulation diagnostic only — never a guarantee of future performance.
+              </p>
+            </section>
+          </div>
+
+          {/* EXECUTION TOOLS & AI ANALYST */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="space-y-4">
               {/* Read-Only Broker Reference Ticket */}
               {signal.broker_ticket_preview && (
                 <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2.5">
@@ -345,7 +538,11 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                       onClick={copyTicket}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-card text-xs hover:bg-muted transition-colors font-medium"
                     >
-                      {copiedTicket ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedTicket ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
                       <span>{copiedTicket ? "Copied" : "Copy"}</span>
                     </button>
                   </div>
@@ -431,101 +628,36 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
               </section>
             </div>
 
-            {/* RIGHT COLUMN: AI Analyst, Scores & Time Machine (5 Cols) */}
-            <div className="lg:col-span-5 space-y-4">
-              {/* Setup Quality Score Card */}
-              <section className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Setup Quality Score</h3>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-2xl font-mono font-bold text-accent">
-                      {signal.confidence_score}
-                    </span>
-                    <span className="text-xs text-muted-foreground font-mono">/100</span>
-                  </div>
+            {/* AI Analyst Structured Reasoning */}
+            {signal.ai_explanation && (
+              <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm">
+                <div className="flex items-center gap-2 text-accent">
+                  <Bot className="h-4 w-4" />
+                  <h3 className="text-sm font-semibold text-foreground">
+                    AI Analyst Explanation (Read-Only)
+                  </h3>
                 </div>
-                <p className="text-[11px] text-muted-foreground">{signal.confidence_label}</p>
-                <div className="space-y-2 pt-1">
-                  {Object.entries(signal.confidence_breakdown?.components ?? {}).map(([key, comp]) => {
-                    const pct = Math.min(100, Math.round((comp.score / comp.max) * 100));
-                    return (
-                      <div key={key} className="space-y-1 text-xs">
-                        <div className="flex justify-between font-mono">
-                          <span className="capitalize text-muted-foreground">
-                            {key.replaceAll("_", " ")}
-                          </span>
-                          <span className="font-semibold">
-                            {comp.score}/{comp.max}
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                          <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Time Machine Diagnostics */}
-              <section className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-sm">
-                <h3 className="text-sm font-semibold">Time Machine Diagnostics</h3>
-                {tm ? (
-                  <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
-                    <div className="p-2.5 rounded-lg bg-muted/40">
-                      <div className="text-muted-foreground text-[11px]">MC Target Reach</div>
-                      <div className="text-base font-bold text-emerald-400">
-                        {tm.mc_target_hit_prob_pct}%
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-muted/40">
-                      <div className="text-muted-foreground text-[11px]">MC Stop Hit</div>
-                      <div className="text-base font-bold text-red-400">
-                        {tm.mc_stop_hit_prob_pct}%
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-muted/40">
-                      <div className="text-muted-foreground text-[11px]">Expected R</div>
-                      <div className="text-base font-bold">{tm.expected_r_multiple}R</div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-muted/40">
-                      <div className="text-muted-foreground text-[11px]">Session 5m Bars</div>
-                      <div className="text-base font-bold">{tm.session_5m_bars_used} bars</div>
-                    </div>
+                <p className="text-xs leading-relaxed text-foreground/90 font-medium">
+                  {signal.ai_explanation.thesis}
+                </p>
+                <p className="text-xs font-mono text-muted-foreground bg-muted/40 p-2 rounded-lg">
+                  {signal.ai_explanation.key_levels_summary}
+                </p>
+                <div>
+                  <div className="text-[11px] font-semibold text-muted-foreground mb-1.5 uppercase">
+                    Key Risk Factors:
                   </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">No Time Machine replay available.</p>
-                )}
-                <p className="text-[10px] text-muted-foreground leading-relaxed">
-                  Statistical simulation diagnostic only — never a guarantee of future performance.
+                  <ul className="list-disc pl-4 space-y-1 text-xs text-muted-foreground">
+                    {signal.ai_explanation.risk_factors.map((rf, i) => (
+                      <li key={i}>{rf}</li>
+                    ))}
+                  </ul>
+                </div>
+                <p className="text-[11px] text-amber-300/90 border-t border-border pt-2 leading-relaxed">
+                  {signal.ai_explanation.disclaimer}
                 </p>
               </section>
-
-              {/* AI Analyst Structured Reasoning */}
-              {signal.ai_explanation && (
-                <section className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-sm">
-                  <div className="flex items-center gap-2 text-accent">
-                    <Bot className="h-4 w-4" />
-                    <h3 className="text-sm font-semibold text-foreground">AI Analyst Explanation (Read-Only)</h3>
-                  </div>
-                  <p className="text-xs leading-relaxed text-foreground/90 font-medium">{signal.ai_explanation.thesis}</p>
-                  <p className="text-xs font-mono text-muted-foreground bg-muted/40 p-2 rounded-lg">
-                    {signal.ai_explanation.key_levels_summary}
-                  </p>
-                  <div>
-                    <div className="text-[11px] font-semibold text-muted-foreground mb-1.5 uppercase">Key Risk Factors:</div>
-                    <ul className="list-disc pl-4 space-y-1 text-xs text-muted-foreground">
-                      {signal.ai_explanation.risk_factors.map((rf, i) => (
-                        <li key={i}>{rf}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <p className="text-[11px] text-amber-300/90 border-t border-border pt-2 leading-relaxed">
-                    {signal.ai_explanation.disclaimer}
-                  </p>
-                </section>
-              )}
-            </div>
+            )}
           </div>
         </div>
       </div>

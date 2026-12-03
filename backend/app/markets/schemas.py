@@ -75,10 +75,20 @@ class OHLCVBarResponse(BaseModel):
     is_complete: bool
 
 
+class LiveQuoteResponse(BaseModel):
+    last_price: Decimal
+    prev_close: Decimal
+    change: Decimal
+    change_pct: Decimal
+    volume: int
+    quote_timestamp_utc: datetime
+
+
 class InstrumentBarsResponse(BaseModel):
     instrument: InstrumentSummaryResponse
-    timeframe: Literal["1m", "5m", "15m", "1d"]
+    timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "1d"]
     source_provider: str
     bar_count: int
     data_freshness: DataFreshnessResponse
+    live_quote: LiveQuoteResponse | None = None
     bars: list[OHLCVBarResponse]

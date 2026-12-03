@@ -286,7 +286,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 if inst.market_code != MarketCode.IN:
                     continue
                 cached = self._quote_cache.get(inst.instrument_id)
-                if cached and (now_ts - cached[0]) < 30.0:
+                if cached and (now_ts - cached[0]) < 5.0:
                     snapshots[inst.instrument_id] = cached[1]
                 else:
                     missing_instruments.append(inst)
@@ -426,19 +426,33 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         interval_map = {
             "1m": "ONE_MINUTE",
             "5m": "FIVE_MINUTE",
+            "10m": "TEN_MINUTE",
             "15m": "FIFTEEN_MINUTE",
+            "30m": "THIRTY_MINUTE",
+            "1h": "ONE_HOUR",
             "1d": "ONE_DAY",
         }
+        step_min_map = {
+            "1m": 1,
+            "5m": 5,
+            "10m": 10,
+            "15m": 15,
+            "30m": 30,
+            "1h": 60,
+            "1d": 1440,
+        }
         angel_interval = interval_map.get(timeframe, "FIVE_MINUTE")
-        step_min = 1440 if timeframe == "1d" else (15 if timeframe == "15m" else 5)
+        step_min = step_min_map.get(timeframe, 5)
         step_delta = timedelta(minutes=step_min)
         ist_tz = timezone(timedelta(hours=5, minutes=30))
 
         # Fetch a wide enough window on cache miss so scanner, entry, timemachine, and charts share cache
-        default_lookback_days = 110 if timeframe == "1d" else 7
+        default_lookback_days = (
+            110 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
+        )
         fetch_start_utc = min(start_utc, end_utc - timedelta(days=default_lookback_days))
         cache_key = (instrument.instrument_id, timeframe)
-        cache_ttl = 180.0 if timeframe == "1d" else 60.0
+        cache_ttl = 180.0 if timeframe == "1d" else 5.0
 
         with self._bars_lock:
             cached_entry = self._bars_cache.get(cache_key)
@@ -596,7 +610,15 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         end_utc: datetime,
     ) -> list[OHLCVBar]:
         """Generate realistic OHLCV bars anchored strictly on AngelOne live LTP quote."""
-        step_min = 1440 if timeframe == "1d" else (15 if timeframe == "15m" else 5)
+        step_min = {
+            "1m": 1,
+            "5m": 5,
+            "10m": 10,
+            "15m": 15,
+            "30m": 30,
+            "1h": 60,
+            "1d": 1440,
+        }.get(timeframe, 5)
         step_delta = timedelta(minutes=step_min)
 
         # 1. Fetch live quote to get genuine current market price

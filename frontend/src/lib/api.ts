@@ -105,12 +105,24 @@ export interface OHLCVBarItem {
   is_complete: boolean;
 }
 
+export type ChartTimeframe = "1m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d";
+
+export interface LiveQuoteSnapshot {
+  last_price: string;
+  prev_close: string;
+  change: string;
+  change_pct: string;
+  volume: number;
+  quote_timestamp_utc: string;
+}
+
 export interface InstrumentBarsResponse {
   instrument: InstrumentSummary;
-  timeframe: "1m" | "5m" | "15m" | "1d";
+  timeframe: ChartTimeframe;
   source_provider: string;
   bar_count: number;
   data_freshness: DataFreshness;
+  live_quote?: LiveQuoteSnapshot | null;
   bars: OHLCVBarItem[];
 }
 
@@ -381,8 +393,8 @@ export const searchInstruments = (q: string, market: "ALL" | "IN" | "US" = "ALL"
   );
 export const fetchInstrumentBars = (
   instrumentId: string,
-  timeframe: "1m" | "5m" | "15m" | "1d" = "5m",
-  limit = 150
+  timeframe: ChartTimeframe = "5m",
+  limit = 180
 ) =>
   apiFetch<InstrumentBarsResponse>(
     `/api/v1/instruments/${encodeURIComponent(instrumentId)}/bars?timeframe=${timeframe}&limit=${limit}`
