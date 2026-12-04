@@ -103,6 +103,8 @@ class Payment(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     receipt_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    subscription: Mapped[Subscription] = relationship("Subscription")
+
 
 class PaymentEvent(UUIDPrimaryKeyMixin, Base):
     """Idempotent log of cryptographically verified Razorpay / Stripe webhook events."""
