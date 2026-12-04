@@ -11,8 +11,8 @@ from pydantic import BaseModel, Field
 
 
 class JournalEntryCreateRequest(BaseModel):
-    instrument_id: uuid.UUID
-    market_id: uuid.UUID
+    instrument_id: str = Field(..., min_length=1, max_length=100)
+    market_id: str | None = Field(default=None, max_length=100)
     signal_id: uuid.UUID | None = None
     side: Literal["BUY", "SELL"]
     entry_price: Decimal = Field(..., gt=0)
@@ -42,6 +42,9 @@ class JournalEntryResponse(BaseModel):
     instrument_id: uuid.UUID
     market_id: uuid.UUID
     signal_id: uuid.UUID | None
+    symbol: str | None = None
+    canonical_code: str | None = None
+    company_name: str | None = None
     side: str
     entry_price: Decimal
     exit_price: Decimal | None

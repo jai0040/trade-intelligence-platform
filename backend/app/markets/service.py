@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -34,7 +35,12 @@ from domain.models import (
     MarketCode,
     ProviderHealthStatus,
 )
-from database.models.markets import Exchange as DbExchange, MarketCalendarOverride
+from database.models.markets import (
+    Exchange as DbExchange,
+    Instrument as DbInstrument,
+    Market as DbMarket,
+    MarketCalendarOverride,
+)
 
 INDEX_SYMBOLS_BY_MARKET: dict[MarketCode, set[str]] = {
     MarketCode.IN: {"NIFTY50", "SENSEX", "BANKNIFTY"},
@@ -292,6 +298,76 @@ def _resolve_target_instrument(
             if resolved is not None:
                 return resolved, cand_provider
     raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
+
+
+def resolve_or_provision_sql_instrument(
+    db: DbSession,
+    *,
+    raw_identifier: str,
+    providers: dict[MarketCode, MarketDataProvider] | None,
+) -> DbInstrument:
+    """Resolve an SQL Instrument by UUID, canonical code, or market catalog (provisioning if needed)."""
+    cleaned = raw_identifier.strip()
+    try:
+        parsed_uuid = uuid.UUID(cleaned)
+    except ValueError:
+        parsed_uuid = None
+
+    if parsed_uuid is not None:
+        existing = db.execute(select(DbInstrument).where(DbInstrument.id == parsed_uuid)).scalar_one_or_none()
+        if existing is not None:
+            return existing
+
+    upper = cleaned.upper()
+    sym_guess = (
+        cleaned[3:].upper()
+        if cleaned.lower().startswith(("in_", "us_"))
+        else (upper.split(":", 1)[1] if ":" in upper else upper)
+    )
+    existing_by_sym = db.execute(
+        select(DbInstrument).where(
+            (DbInstrument.canonical_code == upper) | (DbInstrument.symbol == sym_guess)
+        )
+    ).scalar_one_or_none()
+    if existing_by_sym is not None:
+        return existing_by_sym
+
+    if not providers:
+        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
+
+    domain_inst, _prov = _resolve_target_instrument(cleaned, providers)
+    existing_canonical = db.execute(
+        select(DbInstrument).where(DbInstrument.canonical_code == domain_inst.canonical_code)
+    ).scalar_one_or_none()
+    if existing_canonical is not None:
+        return existing_canonical
+
+    mkt_row = db.execute(
+        select(DbMarket).where(DbMarket.code == domain_inst.market_code.value)
+    ).scalar_one_or_none()
+    ex_row = db.execute(
+        select(DbExchange).where(DbExchange.code == domain_inst.exchange_code.value)
+    ).scalar_one_or_none()
+    if mkt_row is None or ex_row is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="Market or exchange is not seeded.")
+
+    sql_inst = DbInstrument(
+        market_id=mkt_row.id,
+        exchange_id=ex_row.id,
+        symbol=domain_inst.symbol,
+        canonical_code=domain_inst.canonical_code,
+        company_name=domain_inst.company_name,
+        asset_type=domain_inst.asset_type,
+        sector=domain_inst.sector,
+        currency=domain_inst.currency,
+        tick_size=domain_inst.tick_size,
+        lot_size=domain_inst.lot_size,
+        provider_symbols=dict(domain_inst.provider_symbols or {}),
+        is_active=True,
+    )
+    db.add(sql_inst)
+    db.flush()
+    return sql_inst
 
 
 def fetch_instrument_bars(

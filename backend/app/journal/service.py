@@ -19,17 +19,35 @@ from app.journal.schemas import (
     JournalEntryUpdateRequest,
     JournalStatsResponse,
 )
-from database.models.markets import Instrument, Market
+from app.markets.service import resolve_or_provision_sql_instrument
+from database.models.markets import Instrument
 from database.models.workspace import UserTradingJournal
 
 
-def serialize_journal_entry(row: UserTradingJournal) -> JournalEntryResponse:
+def load_journal_instruments_map(
+    db: DbSession, entries: list[UserTradingJournal]
+) -> dict[uuid.UUID, Instrument]:
+    inst_ids = list({e.instrument_id for e in entries})
+    if not inst_ids:
+        return {}
+    rows = db.execute(select(Instrument).where(Instrument.id.in_(inst_ids))).scalars().all()
+    return {row.id: row for row in rows}
+
+
+def serialize_journal_entry(
+    row: UserTradingJournal,
+    inst_map: dict[uuid.UUID, Instrument] | None = None,
+) -> JournalEntryResponse:
+    inst = (inst_map or {}).get(row.instrument_id)
     return JournalEntryResponse(
         id=row.id,
         user_id=row.user_id,
         instrument_id=row.instrument_id,
         market_id=row.market_id,
         signal_id=row.signal_id,
+        symbol=inst.symbol if inst else None,
+        canonical_code=inst.canonical_code if inst else None,
+        company_name=inst.company_name if inst else None,
         side=row.side,
         entry_price=row.entry_price,
         exit_price=row.exit_price,
@@ -107,17 +125,12 @@ def create_entry(
     *,
     user_id: uuid.UUID,
     payload: JournalEntryCreateRequest,
+    providers: Any | None = None,
 ) -> UserTradingJournal:
-    # Verify instrument and market exist
-    inst = db.execute(
-        select(Instrument).where(Instrument.id == payload.instrument_id)
-    ).scalar_one_or_none()
-    if inst is None:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
-
-    mkt = db.execute(select(Market).where(Market.id == payload.market_id)).scalar_one_or_none()
-    if mkt is None:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Market not found.")
+    # Resolve SQL instrument by UUID, canonical code, or dynamic AngelOne catalog (provisioning if needed)
+    inst = resolve_or_provision_sql_instrument(
+        db, raw_identifier=payload.instrument_id, providers=providers
+    )
 
     pnl = calculate_realized_pnl(
         payload.side, payload.entry_price, payload.exit_price, payload.quantity
@@ -127,8 +140,8 @@ def create_entry(
 
     entry = UserTradingJournal(
         user_id=user_id,
-        instrument_id=payload.instrument_id,
-        market_id=payload.market_id,
+        instrument_id=inst.id,
+        market_id=inst.market_id,
         signal_id=payload.signal_id,
         side=payload.side,
         entry_price=payload.entry_price,

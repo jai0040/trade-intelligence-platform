@@ -632,6 +632,9 @@ export interface JournalEntry {
   instrument_id: string;
   market_id: string;
   signal_id: string | null;
+  symbol?: string | null;
+  canonical_code?: string | null;
+  company_name?: string | null;
   side: "BUY" | "SELL";
   entry_price: string;
   exit_price: string | null;
@@ -684,7 +687,7 @@ export const fetchJournal = (params?: {
 
 export const createJournalEntry = (payload: {
   instrument_id: string;
-  market_id: string;
+  market_id?: string | null;
   signal_id?: string | null;
   side: "BUY" | "SELL";
   entry_price: string;

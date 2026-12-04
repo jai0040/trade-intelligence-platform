@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session as DbSession
 
 from app.authentication.dependencies import (
@@ -24,6 +24,7 @@ from app.journal.service import (
     delete_entry,
     get_entry_or_404,
     list_entries,
+    load_journal_instruments_map,
     serialize_journal_entry,
     update_entry,
 )
@@ -49,10 +50,11 @@ def get_user_journal(
         limit=limit,
         offset=offset,
     )
+    inst_map = load_journal_instruments_map(db, entries)
     return JournalListResponse(
         total=total,
         stats=stats,
-        items=[serialize_journal_entry(e) for e in entries],
+        items=[serialize_journal_entry(e, inst_map) for e in entries],
     )
 
 
@@ -64,12 +66,15 @@ def get_user_journal(
 )
 def create_journal_entry(
     payload: JournalEntryCreateRequest,
+    request: Request,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
 ) -> JournalEntryResponse:
     """Create a personal trading journal entry."""
-    entry = create_entry(db, user_id=auth.user.id, payload=payload)
-    return serialize_journal_entry(entry)
+    providers = getattr(request.app.state, "market_providers", None)
+    entry = create_entry(db, user_id=auth.user.id, payload=payload, providers=providers)
+    inst_map = load_journal_instruments_map(db, [entry])
+    return serialize_journal_entry(entry, inst_map)
 
 
 @router.get("/{journal_id}", response_model=JournalEntryResponse)
@@ -80,7 +85,8 @@ def get_single_journal_entry(
 ) -> JournalEntryResponse:
     """Fetch a single journal entry strictly scoped to the authenticated user."""
     entry = get_entry_or_404(db, user_id=auth.user.id, entry_id=journal_id)
-    return serialize_journal_entry(entry)
+    inst_map = load_journal_instruments_map(db, [entry])
+    return serialize_journal_entry(entry, inst_map)
 
 
 @router.patch(
@@ -96,7 +102,8 @@ def update_single_journal_entry(
 ) -> JournalEntryResponse:
     """Update a journal entry (e.g. record exit price, tags, or notes)."""
     entry = update_entry(db, user_id=auth.user.id, entry_id=journal_id, payload=payload)
-    return serialize_journal_entry(entry)
+    inst_map = load_journal_instruments_map(db, [entry])
+    return serialize_journal_entry(entry, inst_map)
 
 
 @router.delete(

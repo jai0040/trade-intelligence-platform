@@ -122,8 +122,7 @@ export function JournalView() {
     setError(null);
     try {
       await createJournalEntry({
-        instrument_id: selectedInstrument.instrument_id,
-        market_id: selectedInstrument.market_code === "IN" ? "00000000-0000-0000-0000-000000000001" : "00000000-0000-0000-0000-000000000002",
+        instrument_id: selectedInstrument.canonical_code,
         side,
         entry_price: entryPrice,
         quantity,
@@ -264,7 +263,7 @@ export function JournalView() {
                   setSelectedInstrument(null);
                   void handleInstrumentSearch(e.target.value);
                 }}
-                placeholder="e.g. RELIANCE, TSLA, NVDA"
+                placeholder={ENABLE_US_MARKET ? "e.g. RELIANCE, TSLA, NVDA" : "e.g. RELIANCE, TATASTEEL, HAL"}
                 required
                 className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono"
               />
@@ -309,7 +308,7 @@ export function JournalView() {
                 className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono"
               >
                 <option value="INR">INR (₹)</option>
-                <option value="USD">USD ($)</option>
+                {ENABLE_US_MARKET && <option value="USD">USD ($)</option>}
               </select>
             </div>
           </div>
@@ -450,6 +449,7 @@ export function JournalView() {
             <thead className="bg-muted/40 text-muted-foreground text-[11px]">
               <tr>
                 <th className="px-4 py-2.5">Date</th>
+                <th className="px-4 py-2.5">Stock</th>
                 <th className="px-4 py-2.5">Side</th>
                 <th className="px-4 py-2.5 text-right">Entry</th>
                 <th className="px-4 py-2.5 text-right">Exit</th>
@@ -469,6 +469,16 @@ export function JournalView() {
                   <tr key={entry.id} className="hover:bg-muted/30">
                     <td className="px-4 py-3 font-sans text-muted-foreground">
                       {formatUtcTimestamp(entry.entered_at_utc)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-foreground">
+                        {entry.canonical_code || entry.symbol || entry.instrument_id.slice(0, 8)}
+                      </div>
+                      {entry.company_name && (
+                        <div className="font-sans text-[10px] text-muted-foreground truncate max-w-[140px]">
+                          {entry.company_name}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -550,7 +560,7 @@ export function JournalView() {
               })}
               {entries.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground font-sans">
+                  <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground font-sans">
                     No trading journal entries found. Log your first trade above to start building your personal performance audit trail.
                   </td>
                 </tr>

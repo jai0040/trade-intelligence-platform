@@ -21,7 +21,7 @@ from app.authentication.schemas import UserProfileResponse
 from app.core.audit import record_audit_event
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
-from app.markets.service import _resolve_target_instrument
+from app.markets.service import resolve_or_provision_sql_instrument
 from app.users.schemas import (
     ProfileUpdateRequest,
     UserPreferencesResponse,
@@ -32,7 +32,7 @@ from app.users.schemas import (
     WatchlistResponse,
     WatchlistUpdateRequest,
 )
-from database.models.markets import Exchange, Instrument, Market
+from database.models.markets import Instrument
 from database.models.workspace import UserPreference, Watchlist, WatchlistItem
 from domain.errors import ProviderUnavailableError
 from domain.models import (
@@ -146,77 +146,6 @@ def _serialize_watchlist(
         updated_at=wl.updated_at,
         items=serialized_items,
     )
-
-
-def _resolve_or_provision_sql_instrument(
-    db: DbSession,
-    *,
-    raw_identifier: str,
-    request: Request | None,
-) -> Instrument:
-    """Resolve an SQL Instrument by UUID, canonical code, or dynamic market catalog (provisioning if needed)."""
-    cleaned = raw_identifier.strip()
-    try:
-        parsed_uuid = uuid.UUID(cleaned)
-    except ValueError:
-        parsed_uuid = None
-
-    if parsed_uuid is not None:
-        existing = db.execute(select(Instrument).where(Instrument.id == parsed_uuid)).scalar_one_or_none()
-        if existing is not None:
-            return existing
-
-    upper = cleaned.upper()
-    sym_guess = cleaned[3:].upper() if cleaned.lower().startswith("in_") else (
-        cleaned[3:].upper() if cleaned.lower().startswith("us_") else (
-            upper.split(":", 1)[1] if ":" in upper else upper
-        )
-    )
-    existing_by_sym = db.execute(
-        select(Instrument).where(
-            (Instrument.canonical_code == upper) | (Instrument.symbol == sym_guess)
-        )
-    ).scalar_one_or_none()
-    if existing_by_sym is not None:
-        return existing_by_sym
-
-    providers = getattr(request.app.state, "market_providers", None) if request else None
-    if not providers:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
-
-    domain_inst, _prov = _resolve_target_instrument(cleaned, providers)
-    existing_canonical = db.execute(
-        select(Instrument).where(Instrument.canonical_code == domain_inst.canonical_code)
-    ).scalar_one_or_none()
-    if existing_canonical is not None:
-        return existing_canonical
-
-    mkt_row = db.execute(
-        select(Market).where(Market.code == domain_inst.market_code.value)
-    ).scalar_one_or_none()
-    ex_row = db.execute(
-        select(Exchange).where(Exchange.code == domain_inst.exchange_code.value)
-    ).scalar_one_or_none()
-    if mkt_row is None or ex_row is None:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Market or exchange is not seeded.")
-
-    sql_inst = Instrument(
-        market_id=mkt_row.id,
-        exchange_id=ex_row.id,
-        symbol=domain_inst.symbol,
-        canonical_code=domain_inst.canonical_code,
-        company_name=domain_inst.company_name,
-        asset_type=domain_inst.asset_type,
-        sector=domain_inst.sector,
-        currency=domain_inst.currency,
-        tick_size=domain_inst.tick_size,
-        lot_size=domain_inst.lot_size,
-        provider_symbols=dict(domain_inst.provider_symbols or {}),
-        is_active=True,
-    )
-    db.add(sql_inst)
-    db.flush()
-    return sql_inst
 
 
 def _get_owned_watchlist_or_404(
@@ -532,8 +461,10 @@ def add_watchlist_item(
     db: DbSession = Depends(get_db),
 ) -> WatchlistItemResponse:
     wl = _get_owned_watchlist_or_404(db, user_id=auth.user.id, watchlist_id=watchlist_id)
-    instrument = _resolve_or_provision_sql_instrument(
-        db, raw_identifier=payload.instrument_id, request=request
+    instrument = resolve_or_provision_sql_instrument(
+        db,
+        raw_identifier=payload.instrument_id,
+        providers=getattr(request.app.state, "market_providers", None),
     )
 
     item = WatchlistItem(
