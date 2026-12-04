@@ -740,6 +740,33 @@ export const fetchAdminUsers = (params?: {
   return apiFetch<AdminUserListResponse>(`/api/v1/admin/users${query}`);
 };
 
+export const createAdminUser = (payload: {
+  full_name: string;
+  email: string;
+  password: string;
+  role: "subscriber" | "admin" | "super_admin";
+  country_code: "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER";
+  plan_code?: string | null;
+  subscription_days?: number;
+}) =>
+  apiFetch<AdminUserItem>("/api/v1/admin/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const assignAdminUserSubscription = (
+  userId: string,
+  payload: {
+    plan_code: string;
+    duration_days: number;
+    status?: "active" | "trialing";
+  }
+) =>
+  apiFetch<AdminUserItem>(`/api/v1/admin/users/${userId}/subscription`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
 export const updateAdminUserStatus = (userId: string, is_active: boolean, reason?: string) =>
   apiFetch<{ user_id: string; is_active: boolean; revoked_sessions_count: number }>(
     `/api/v1/admin/users/${userId}/status`,

@@ -56,16 +56,21 @@ class LoginResult:
     evicted_session_ids: list[str]
 
 
-def register_user(
+def create_user_with_workspace(
     db: DbSession,
     *,
     email: str,
     password: str,
     full_name: str,
     country_code: str = "IN",
+    role_code: str = "subscriber",
+    is_email_verified: bool = False,
+    actor_user_id: uuid.UUID | None = None,
+    audit_action: str = "USER_REGISTERED",
     ip_address: str | None = None,
+    commit: bool = True,
 ) -> User:
-    """Register a new subscriber with Argon2id password and isolated default workspace."""
+    """Create a user with Argon2id password, isolated preferences, watchlist, and audit entry."""
     canonical_email = normalize_email(email)
 
     existing = db.execute(
@@ -78,27 +83,27 @@ def register_user(
             message="An account with this email address is already registered.",
         )
 
-    subscriber_role = db.execute(
-        select(Role).where(Role.code == "subscriber")
+    role = db.execute(
+        select(Role).where(Role.code == role_code.strip().lower())
     ).scalar_one_or_none()
-    if subscriber_role is None:
+    if role is None:
         raise APIError(
             status_code=500,
             code="ROLE_NOT_SEEDED",
-            message="Platform roles are not initialized. Run database seed_initial first.",
+            message=f"Platform role '{role_code}' is not initialized. Run database seed_initial first.",
         )
 
     cc = _country_code_2(country_code)
     default_tz = "Asia/Kolkata" if cc == "IN" else "America/New_York"
 
     user = User(
-        role_id=subscriber_role.id,
+        role_id=role.id,
         email=canonical_email,
         password_hash=hash_password(password),
         full_name=full_name.strip(),
         country_code=cc,
         is_active=True,
-        is_email_verified=False,
+        is_email_verified=is_email_verified,
         session_version=1,
     )
     db.add(user)
@@ -124,16 +129,41 @@ def register_user(
 
     record_audit_event(
         db,
-        actor_user_id=user.id,
-        action="USER_REGISTERED",
+        actor_user_id=actor_user_id or user.id,
+        action=audit_action,
         resource_type="user",
         resource_id=user.id,
-        metadata={"country_code": cc},
+        metadata={"country_code": cc, "role": role.code, "email": canonical_email},
         ip_address=ip_address,
     )
-    db.commit()
-    db.refresh(user)
+    if commit:
+        db.commit()
+        db.refresh(user)
     return user
+
+
+def register_user(
+    db: DbSession,
+    *,
+    email: str,
+    password: str,
+    full_name: str,
+    country_code: str = "IN",
+    ip_address: str | None = None,
+) -> User:
+    """Register a new subscriber with Argon2id password and isolated default workspace."""
+    return create_user_with_workspace(
+        db,
+        email=email,
+        password=password,
+        full_name=full_name,
+        country_code=country_code,
+        role_code="subscriber",
+        is_email_verified=False,
+        audit_action="USER_REGISTERED",
+        ip_address=ip_address,
+        commit=True,
+    )
 
 
 def authenticate_and_create_session(

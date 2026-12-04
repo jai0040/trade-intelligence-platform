@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from decimal import Decimal
@@ -11,11 +12,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession, joinedload
 
 from app.admin.schemas import (
+    AdminAssignSubscriptionRequest,
     AdminOverviewResponse,
     AdminPlanCreateRequest,
     AdminPlanResponse,
     AdminRevokeSessionRequest,
     AdminRevokeSessionResponse,
+    AdminUserCreateRequest,
     AdminUserListItemResponse,
     AdminUserListResponse,
     AdminUserStatusResponse,
@@ -30,7 +33,7 @@ from app.authentication.dependencies import (
     require_csrf,
     require_roles,
 )
-from app.authentication.service import revoke_user_sessions
+from app.authentication.service import create_user_with_workspace, revoke_user_sessions
 from app.core.audit import record_audit_event
 from app.core.config import get_settings
 from app.core.errors import APIError
@@ -140,56 +143,217 @@ def admin_list_users(
 
     subs = list(
         db.execute(
-            select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.user_id.in_(user_ids))
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(Subscription.user_id.in_(user_ids))
+            .order_by(Subscription.updated_at.asc(), Subscription.created_at.asc())
         ).scalars().all()
     ) if user_ids else []
     sub_by_user = {s.user_id: s for s in subs}
 
-    items: list[AdminUserListItemResponse] = []
-    for u in paged:
-        sess = sess_by_user.get(u.id)
-        sub = sub_by_user.get(u.id)
-        sess_dict = (
-            {
-                "id": str(sess.id),
-                "ip_address": str(sess.ip_address) if sess.ip_address else None,
-                "user_agent": sess.user_agent,
-                "created_at": sess.created_at.isoformat(),
-                "last_seen_at": sess.last_seen_at.isoformat(),
-            }
-            if sess
-            else None
-        )
-        sub_dict = (
-            {
-                "id": str(sub.id),
-                "plan_code": sub.plan.code if sub.plan else "unknown",
-                "plan_name": sub.plan.name if sub.plan else "Unknown",
-                "status": sub.status,
-                "currency": sub.plan.currency if sub.plan else "INR",
-                "current_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
-            }
-            if sub
-            else None
-        )
-
-        items.append(
-            AdminUserListItemResponse(
-                id=u.id,
-                email=u.email,
-                full_name=u.full_name,
-                role=u.role.code,
-                country_code=u.country_code,
-                is_active=u.is_active,
-                is_email_verified=u.is_email_verified,
-                created_at=u.created_at,
-                last_login_at=u.last_login_at,
-                active_session=sess_dict,
-                subscription=sub_dict,
-            )
-        )
+    items = [
+        _serialize_admin_user_item(u, sess_by_user.get(u.id), sub_by_user.get(u.id))
+        for u in paged
+    ]
 
     return AdminUserListResponse(total=total, items=items)
+
+
+def _serialize_admin_user_item(
+    u: User,
+    sess: Session | None,
+    sub: Subscription | None,
+) -> AdminUserListItemResponse:
+    sess_dict = (
+        {
+            "id": str(sess.id),
+            "ip_address": str(sess.ip_address) if sess.ip_address else None,
+            "user_agent": sess.user_agent,
+            "created_at": sess.created_at.isoformat(),
+            "last_seen_at": sess.last_seen_at.isoformat(),
+        }
+        if sess
+        else None
+    )
+    sub_dict = (
+        {
+            "id": str(sub.id),
+            "plan_code": sub.plan.code if sub.plan else "unknown",
+            "plan_name": sub.plan.name if sub.plan else "Unknown",
+            "status": sub.status,
+            "currency": sub.plan.currency if sub.plan else "INR",
+            "current_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
+        }
+        if sub
+        else None
+    )
+    return AdminUserListItemResponse(
+        id=u.id,
+        email=u.email,
+        full_name=u.full_name,
+        role=u.role.code,
+        country_code=u.country_code,
+        is_active=u.is_active,
+        is_email_verified=u.is_email_verified,
+        created_at=u.created_at,
+        last_login_at=u.last_login_at,
+        active_session=sess_dict,
+        subscription=sub_dict,
+    )
+
+
+def _grant_subscription_plan(
+    db: DbSession,
+    *,
+    user: User,
+    plan_code: str,
+    duration_days: int,
+    status: str = "active",
+) -> Subscription:
+    plan = db.execute(
+        select(SubscriptionPlan).where(
+            SubscriptionPlan.code == plan_code.strip().lower(),
+            SubscriptionPlan.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+    if plan is None:
+        raise APIError(
+            status_code=404,
+            code="PLAN_NOT_FOUND",
+            message=f"Active subscription plan '{plan_code}' was not found.",
+        )
+
+    now = datetime.now(timezone.utc)
+    period_end = now + timedelta(days=duration_days)
+    grace_until = period_end + timedelta(days=plan.grace_period_days)
+
+    sub = Subscription(
+        user_id=user.id,
+        plan_id=plan.id,
+        provider="admin_grant",
+        provider_subscription_id=f"admin_{uuid.uuid4().hex[:16]}",
+        status=status,
+        current_period_start=now,
+        current_period_end=period_end,
+        grace_until=grace_until,
+        cancel_at_period_end=False,
+    )
+    db.add(sub)
+    db.flush()
+    sub.plan = plan
+    return sub
+
+
+@router.post(
+    "/users",
+    response_model=AdminUserListItemResponse,
+    status_code=201,
+    dependencies=[Depends(require_csrf)],
+)
+def admin_create_user(
+    payload: AdminUserCreateRequest,
+    request: Request,
+    auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+) -> AdminUserListItemResponse:
+    """Create a user account directly from the Admin control plane (optionally with an active plan)."""
+    if payload.role in {"admin", "super_admin"} and auth.role_code != "super_admin":
+        raise APIError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only Super Admins can create Admin or Super Admin accounts.",
+        )
+
+    user = create_user_with_workspace(
+        db,
+        email=payload.email,
+        password=payload.password,
+        full_name=payload.full_name,
+        country_code=payload.country_code,
+        role_code=payload.role,
+        is_email_verified=True,
+        actor_user_id=auth.user.id,
+        audit_action="ADMIN_USER_CREATED",
+        ip_address=extract_client_ip(request),
+        commit=False,
+    )
+
+    sub: Subscription | None = None
+    if payload.plan_code and payload.plan_code.strip():
+        sub = _grant_subscription_plan(
+            db,
+            user=user,
+            plan_code=payload.plan_code,
+            duration_days=payload.subscription_days,
+            status="active",
+        )
+        record_audit_event(
+            db,
+            actor_user_id=auth.user.id,
+            action="ADMIN_SUBSCRIPTION_GRANTED",
+            resource_type="subscription",
+            resource_id=str(sub.id),
+            metadata={
+                "target_user_id": str(user.id),
+                "plan_code": payload.plan_code.strip().lower(),
+                "duration_days": payload.subscription_days,
+            },
+            ip_address=extract_client_ip(request),
+        )
+
+    db.commit()
+    loaded_user = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user.id)
+    ).scalar_one()
+    return _serialize_admin_user_item(loaded_user, None, sub)
+
+
+@router.post(
+    "/users/{user_id}/subscription",
+    response_model=AdminUserListItemResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def admin_assign_user_subscription(
+    user_id: uuid.UUID,
+    payload: AdminAssignSubscriptionRequest,
+    request: Request,
+    auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+) -> AdminUserListItemResponse:
+    """Assign or activate a subscription plan for an existing user account."""
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if target is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+
+    sub = _grant_subscription_plan(
+        db,
+        user=target,
+        plan_code=payload.plan_code,
+        duration_days=payload.duration_days,
+        status=payload.status,
+    )
+    record_audit_event(
+        db,
+        actor_user_id=auth.user.id,
+        action="ADMIN_SUBSCRIPTION_GRANTED",
+        resource_type="subscription",
+        resource_id=str(sub.id),
+        metadata={
+            "target_user_id": str(target.id),
+            "plan_code": payload.plan_code.strip().lower(),
+            "duration_days": payload.duration_days,
+            "status": payload.status,
+        },
+        ip_address=extract_client_ip(request),
+    )
+    db.commit()
+
+    active_sess = db.execute(
+        select(Session).where(Session.user_id == target.id, Session.status == "ACTIVE").limit(1)
+    ).scalar_one_or_none()
+    return _serialize_admin_user_item(target, active_sess, sub)
 
 
 @router.post(

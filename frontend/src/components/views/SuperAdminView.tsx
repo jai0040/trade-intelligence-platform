@@ -10,6 +10,8 @@ import {
   CreditCard,
   Database,
   DollarSign,
+  Eye,
+  EyeOff,
   KeyRound,
   Play,
   Plus,
@@ -19,17 +21,22 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserCheck,
+  UserPlus,
   Users,
   UserX,
+  Wand2,
   XCircle,
 } from "lucide-react";
 import {
+  assignAdminUserSubscription,
   createAdminPlan,
+  createAdminUser,
   fetchAdminAuditLogs,
   fetchAdminOverview,
   fetchAdminProviderStatus,
   fetchAdminUsers,
   fetchAdminWorkflows,
+  fetchSubscriptionPlans,
   revokeAdminUserSession,
   toggleAdminKillSwitch,
   triggerAdminWorkflow,
@@ -37,6 +44,7 @@ import {
   type AdminOverview,
   type AdminUserItem,
   type AuditLogItem,
+  type SubscriptionPlanItem,
   type WorkflowRunItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
@@ -53,9 +61,28 @@ export function SuperAdminView() {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowRunItem[]>([]);
   const [providerTelemetry, setProviderTelemetry] = useState<Array<Record<string, unknown>>>([]);
+  const [plans, setPlans] = useState<SubscriptionPlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Create Account form
+  const [showCreateUser, setShowCreateUser] = useState(false);
+  const [newUserFullName, setNewUserFullName] = useState("");
+  const [newUserEmail, setNewUserEmail] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [newUserRole, setNewUserRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
+  const [newUserCountry, setNewUserCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU">("IN");
+  const [newUserPlanCode, setNewUserPlanCode] = useState("india_pro_monthly_inr");
+  const [newUserDays, setNewUserDays] = useState("30");
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  // Assign Plan drawer for existing user
+  const [assigningUser, setAssigningUser] = useState<AdminUserItem | null>(null);
+  const [assignPlanCode, setAssignPlanCode] = useState("india_pro_monthly_inr");
+  const [assignDays, setAssignDays] = useState("30");
+  const [assignSubmitting, setAssignSubmitting] = useState(false);
 
   // Plan creation form
   const [newPlanCode, setNewPlanCode] = useState("");
@@ -70,12 +97,13 @@ export function SuperAdminView() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ovRes, uRes, wRes, pRes, aRes] = await Promise.allSettled([
+      const [ovRes, uRes, wRes, pRes, aRes, plansRes] = await Promise.allSettled([
         fetchAdminOverview(),
         fetchAdminUsers({ search: userSearch || undefined, role: userRoleFilter || undefined }),
         fetchAdminWorkflows(),
         fetchAdminProviderStatus(),
         fetchAdminAuditLogs({ limit: 50 }),
+        fetchSubscriptionPlans(),
       ]);
 
       if (ovRes.status === "fulfilled") setOverview(ovRes.value);
@@ -83,10 +111,94 @@ export function SuperAdminView() {
       if (wRes.status === "fulfilled") setWorkflows(wRes.value.workflows);
       if (pRes.status === "fulfilled") setProviderTelemetry(pRes.value.telemetry);
       if (aRes.status === "fulfilled") setAuditLogs(aRes.value);
+      if (plansRes.status === "fulfilled") {
+        const filteredPlans = ENABLE_US_MARKET
+          ? plansRes.value
+          : plansRes.value.filter((pl) => pl.entitled_markets.includes("IN"));
+        setPlans(filteredPlans);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load admin data");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const generateStrongPassword = () => {
+    const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const lower = "abcdefghijkmnopqrstuvwxyz";
+    const digits = "23456789";
+    const symbols = "!@#$%&*";
+    const pick = (pool: string) => pool[Math.floor(Math.random() * pool.length)];
+    const chars = [
+      pick(upper), pick(upper),
+      pick(lower), pick(lower), pick(lower), pick(lower),
+      pick(digits), pick(digits),
+      pick(symbols), pick(symbols),
+      pick(upper + lower + digits), pick(upper + lower + digits),
+      pick(lower + digits), pick(upper + symbols),
+    ];
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    setNewUserPassword(chars.join(""));
+    setShowNewPassword(true);
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    setCreatingUser(true);
+    try {
+      const created = await createAdminUser({
+        full_name: newUserFullName.trim(),
+        email: newUserEmail.trim(),
+        password: newUserPassword,
+        role: newUserRole,
+        country_code: newUserCountry,
+        plan_code: newUserPlanCode || null,
+        subscription_days: Math.max(1, parseInt(newUserDays, 10) || 30),
+      });
+      setMessage(
+        `Account created for ${created.email} (${created.role})${
+          created.subscription ? ` with active ${created.subscription.plan_name}` : ""
+        }. Share the email & password with the user to sign in.`
+      );
+      setNewUserFullName("");
+      setNewUserEmail("");
+      setNewUserPassword("");
+      setShowCreateUser(false);
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create user account");
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleAssignPlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assigningUser) return;
+    setError(null);
+    setMessage(null);
+    setAssignSubmitting(true);
+    try {
+      const updated = await assignAdminUserSubscription(assigningUser.id, {
+        plan_code: assignPlanCode,
+        duration_days: Math.max(1, parseInt(assignDays, 10) || 30),
+        status: "active",
+      });
+      setMessage(
+        `Assigned '${updated.subscription?.plan_name ?? assignPlanCode}' for ${assignDays} days to ${assigningUser.email}.`
+      );
+      setAssigningUser(null);
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to assign subscription plan");
+    } finally {
+      setAssignSubmitting(false);
     }
   };
 
@@ -316,7 +428,232 @@ export function SuperAdminView() {
               <option value="admin">Admin</option>
               <option value="subscriber">Subscriber</option>
             </select>
+            <button
+              type="button"
+              onClick={() => setShowCreateUser((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90 transition-opacity"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>{showCreateUser ? "Cancel" : "Add Account"}</span>
+            </button>
           </div>
+
+          {/* Admin Create Account Form */}
+          {showCreateUser && (
+            <form
+              onSubmit={handleCreateUser}
+              className="rounded-xl border border-accent/40 bg-card p-5 space-y-4 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold flex items-center gap-2">
+                    <UserPlus className="h-4 w-4 text-accent" />
+                    Create New User Account
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Creates an active, verified account with an isolated watchlist &amp; optional subscription plan.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="text-muted-foreground block mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={newUserFullName}
+                    onChange={(e) => setNewUserFullName(e.target.value)}
+                    placeholder="Rahul Sharma"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    placeholder="rahul@example.com"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">Password</label>
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <input
+                        type={showNewPassword ? "text" : "password"}
+                        required
+                        minLength={10}
+                        value={newUserPassword}
+                        onChange={(e) => setNewUserPassword(e.target.value)}
+                        placeholder="Min 10 chars (A-z, 0-9, !@#)"
+                        className="w-full rounded-lg border border-border bg-background pl-3 pr-8 py-2 font-mono outline-none focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                        title={showNewPassword ? "Hide password" : "Show password"}
+                      >
+                        {showNewPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={generateStrongPassword}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-2.5 py-2 text-[11px] font-mono hover:bg-muted"
+                      title="Generate compliant strong password"
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-accent" />
+                      <span>Gen</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-muted-foreground block mb-1">Role</label>
+                  <select
+                    value={newUserRole}
+                    onChange={(e) =>
+                      setNewUserRole(e.target.value as "subscriber" | "admin" | "super_admin")
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
+                  >
+                    <option value="subscriber">Subscriber (Signals User)</option>
+                    <option value="admin">Admin</option>
+                    <option value="super_admin">Super Admin</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-muted-foreground block mb-1">Initial Subscription Plan</label>
+                  <select
+                    value={newUserPlanCode}
+                    onChange={(e) => setNewUserPlanCode(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
+                  >
+                    <option value="">No plan (assign later)</option>
+                    {plans.map((pl) => (
+                      <option key={pl.code} value={pl.code}>
+                        {pl.name} ({pl.currency} {pl.price_amount})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-muted-foreground block mb-1">Region</label>
+                    <select
+                      value={newUserCountry}
+                      onChange={(e) =>
+                        setNewUserCountry(
+                          e.target.value as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU"
+                        )
+                      }
+                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent"
+                    >
+                      <option value="IN">IN (India)</option>
+                      {ENABLE_US_MARKET && <option value="US">US</option>}
+                      <option value="GB">GB</option>
+                      <option value="SG">SG</option>
+                      <option value="AE">AE</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-muted-foreground block mb-1">Access Days</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      disabled={!newUserPlanCode}
+                      value={newUserDays}
+                      onChange={(e) => setNewUserDays(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent disabled:opacity-40"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
+                <p className="text-[11px] text-muted-foreground">
+                  Password must be 10+ characters with uppercase, lowercase, digit, and special character.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateUser(false)}
+                    className="px-3 py-1.5 rounded-lg border border-border text-xs hover:bg-muted"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingUser}
+                    className="px-4 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                  >
+                    {creatingUser ? "Creating..." : "Create Account"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Assign Subscription Plan Drawer */}
+          {assigningUser && (
+            <form
+              onSubmit={handleAssignPlan}
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4 flex flex-wrap items-end gap-3 text-xs"
+            >
+              <div className="flex-1 min-w-[200px]">
+                <div className="text-[11px] text-emerald-400 font-semibold uppercase mb-1">
+                  Grant / Renew Plan for {assigningUser.email}
+                </div>
+                <select
+                  value={assignPlanCode}
+                  onChange={(e) => setAssignPlanCode(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 font-mono"
+                >
+                  {plans.map((pl) => (
+                    <option key={pl.code} value={pl.code}>
+                      {pl.name} ({pl.currency} {pl.price_amount})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="w-28">
+                <label className="text-[11px] text-muted-foreground block mb-1">Days</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={assignDays}
+                  onChange={(e) => setAssignDays(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAssigningUser(null)}
+                  className="px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assignSubmitting || plans.length === 0}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {assignSubmitting ? "Saving..." : "Activate Plan"}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="rounded-xl border border-border bg-card overflow-hidden">
             <div className="overflow-x-auto">
@@ -373,6 +710,21 @@ export function SuperAdminView() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAssigningUser(u);
+                              if (u.subscription?.plan_code) {
+                                setAssignPlanCode(u.subscription.plan_code);
+                              } else if (plans[0]?.code) {
+                                setAssignPlanCode(plans[0].code);
+                              }
+                            }}
+                            className="px-2 py-1 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 text-[10px]"
+                            title="Assign or extend subscription plan"
+                          >
+                            Plan
+                          </button>
                           {u.active_session && (
                             <button
                               type="button"

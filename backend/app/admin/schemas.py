@@ -7,7 +7,43 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.security import normalize_email, validate_password_strength
+
+
+class AdminUserCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., min_length=10, max_length=128)
+    role: Literal["subscriber", "admin", "super_admin"] = "subscriber"
+    country_code: Literal["IN", "US", "GB", "SG", "AE", "CA", "AU", "OTHER"] = "IN"
+    plan_code: str | None = Field(default=None, max_length=64)
+    subscription_days: int = Field(default=30, ge=1, le=3650)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        return validate_password_strength(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def check_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+
+class AdminAssignSubscriptionRequest(BaseModel):
+    plan_code: str = Field(..., min_length=2, max_length=64)
+    duration_days: int = Field(default=30, ge=1, le=3650)
+    status: Literal["active", "trialing"] = "active"
 
 
 class AdminUserStatusUpdateRequest(BaseModel):
