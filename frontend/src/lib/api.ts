@@ -256,6 +256,12 @@ export interface WatchlistItem {
   id: string;
   watchlist_id: string;
   instrument_id: string;
+  symbol?: string | null;
+  canonical_code?: string | null;
+  company_name?: string | null;
+  currency?: "INR" | "USD";
+  last_price?: string | null;
+  change_pct?: string | null;
   notes: string | null;
   created_at: string;
 }
@@ -579,6 +585,16 @@ export const createWatchlist = (name: string, market_scope: "ALL" | "IN" | "US")
   });
 export const deleteWatchlist = (watchlistId: string) =>
   apiFetch<void>(`/api/v1/watchlists/${watchlistId}`, { method: "DELETE" });
+export const addWatchlistItem = (
+  watchlistId: string,
+  payload: { instrument_id: string; notes?: string | null }
+) =>
+  apiFetch<WatchlistItem>(`/api/v1/watchlists/${watchlistId}/items`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const removeWatchlistItem = (watchlistId: string, itemId: string) =>
+  apiFetch<void>(`/api/v1/watchlists/${watchlistId}/items/${itemId}`, { method: "DELETE" });
 
 export const fetchNotifications = () =>
   apiFetch<{ unread_count: number; total: number; items: NotificationItem[] }>(

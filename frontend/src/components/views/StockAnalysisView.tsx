@@ -41,6 +41,7 @@ import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface StockAnalysisViewProps {
   marketScope: MarketScope;
+  initialSymbol?: string;
 }
 
 const TIMEFRAMES: ChartTimeframe[] = ["1m", "5m", "10m", "15m", "30m", "1h", "1d"];
@@ -57,9 +58,9 @@ const TV_INTERVAL_MAP: Record<ChartTimeframe, string> = {
 
 const QUICK_POPULAR_PICKS = ["RELIANCE", "TATASTEEL", "HAL", "DMART", "SUZLON", "IRCTC", "TCS", "INFY"];
 
-export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
+export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisViewProps) {
   const effectiveScope: MarketScope = ENABLE_US_MARKET ? marketScope : "IN";
-  const [query, setQuery] = useState("RELIANCE");
+  const [query, setQuery] = useState(initialSymbol || (effectiveScope === "US" ? "TSLA" : "RELIANCE"));
   const [results, setResults] = useState<InstrumentSummary[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
@@ -103,9 +104,11 @@ export function StockAnalysisView({ marketScope }: StockAnalysisViewProps) {
   };
 
   useEffect(() => {
-    runSearch(effectiveScope === "US" ? "TSLA" : "RELIANCE");
+    const startSym = initialSymbol || (effectiveScope === "US" ? "TSLA" : "RELIANCE");
+    setQuery(startSym);
+    void runSearch(startSym);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveScope]);
+  }, [effectiveScope, initialSymbol]);
 
   const loadBars = async (instId: string, isInitial: boolean, isCancelled: () => boolean) => {
     if (isInitial) setLoading(true);

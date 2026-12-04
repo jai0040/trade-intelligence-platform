@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
@@ -19,6 +21,7 @@ from app.authentication.schemas import UserProfileResponse
 from app.core.audit import record_audit_event
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
+from app.markets.service import _resolve_target_instrument
 from app.users.schemas import (
     ProfileUpdateRequest,
     UserPreferencesResponse,
@@ -29,15 +32,111 @@ from app.users.schemas import (
     WatchlistResponse,
     WatchlistUpdateRequest,
 )
-from database.models.markets import Instrument
+from database.models.markets import Exchange, Instrument, Market
 from database.models.workspace import UserPreference, Watchlist, WatchlistItem
+from domain.errors import ProviderUnavailableError
+from domain.models import (
+    AssetType,
+    ExchangeCode,
+    Instrument as DomainInstrument,
+    MarketCode,
+)
 
 router = APIRouter(tags=["user-workspace"])
 
 
+def _fetch_watchlist_quotes(
+    request: Request | None, sql_instruments: dict[uuid.UUID, Instrument]
+) -> dict[uuid.UUID, tuple[Decimal, Decimal]]:
+    """Best-effort live LTP & % change lookup keyed by SQL Instrument.id."""
+    if request is None or not sql_instruments:
+        return {}
+    providers = getattr(request.app.state, "market_providers", None)
+    if not providers:
+        return {}
+
+    quotes_by_sql_id: dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
+    by_mkt: dict[MarketCode, list[tuple[uuid.UUID, DomainInstrument]]] = {}
+    for sql_id, row in sql_instruments.items():
+        try:
+            mkt = MarketCode.IN if row.currency == "INR" else MarketCode.US
+            ex = ExchangeCode.NSE if row.canonical_code.startswith("NSE:") else (
+                ExchangeCode.BSE if row.canonical_code.startswith("BSE:") else (
+                    ExchangeCode.NASDAQ if mkt == MarketCode.US else ExchangeCode.NSE
+                )
+            )
+            provider = providers.get(mkt)
+            if provider is None:
+                continue
+            domain_inst: DomainInstrument | None = None
+            resolve_fn = getattr(provider, "resolve_instrument", None)
+            if callable(resolve_fn):
+                domain_inst = resolve_fn(row.canonical_code)
+            if domain_inst is None:
+                domain_inst = DomainInstrument(
+                    instrument_id=f"{mkt.value.lower()}_{row.symbol.lower()}",
+                    market_code=mkt,
+                    exchange_code=ex,
+                    symbol=row.symbol,
+                    canonical_code=row.canonical_code,
+                    company_name=row.company_name,
+                    asset_type=row.asset_type or AssetType.EQUITY.value,
+                    currency=row.currency,
+                    tick_size=row.tick_size,
+                    lot_size=row.lot_size,
+                    provider_symbols=dict(row.provider_symbols or {}),
+                )
+            by_mkt.setdefault(mkt, []).append((sql_id, domain_inst))
+        except Exception:
+            continue
+
+    for mkt, pairs in by_mkt.items():
+        provider = providers.get(mkt)
+        if provider is None:
+            continue
+        try:
+            snaps = provider.get_quotes([d for _, d in pairs])
+            for sql_id, d in pairs:
+                snap = snaps.get(d.instrument_id)
+                if snap is not None and snap.last_price > Decimal("0"):
+                    quotes_by_sql_id[sql_id] = (
+                        snap.last_price,
+                        snap.change_pct.quantize(Decimal("0.01")),
+                    )
+        except ProviderUnavailableError:
+            continue
+        except Exception:
+            continue
+    return quotes_by_sql_id
+
+
 def _serialize_watchlist(
-    wl: Watchlist, items: list[WatchlistItem] | None = None
+    wl: Watchlist,
+    items: list[WatchlistItem] | None = None,
+    sql_instruments: dict[uuid.UUID, Instrument] | None = None,
+    live_quotes: dict[uuid.UUID, tuple[Decimal, Decimal]] | None = None,
 ) -> WatchlistResponse:
+    inst_map = sql_instruments or {}
+    q_map = live_quotes or {}
+    serialized_items: list[WatchlistItemResponse] = []
+    for item in items or []:
+        inst = inst_map.get(item.instrument_id)
+        q_vals = q_map.get(item.instrument_id)
+        serialized_items.append(
+            WatchlistItemResponse(
+                id=item.id,
+                watchlist_id=item.watchlist_id,
+                instrument_id=item.instrument_id,
+                symbol=inst.symbol if inst else None,
+                canonical_code=inst.canonical_code if inst else None,
+                company_name=inst.company_name if inst else None,
+                currency=inst.currency if inst else "INR",
+                last_price=q_vals[0] if q_vals else None,
+                change_pct=q_vals[1] if q_vals else None,
+                notes=item.notes,
+                created_at=item.created_at,
+            )
+        )
     return WatchlistResponse(
         id=wl.id,
         name=wl.name,
@@ -45,17 +144,79 @@ def _serialize_watchlist(
         is_default=wl.is_default,
         created_at=wl.created_at,
         updated_at=wl.updated_at,
-        items=[
-            WatchlistItemResponse(
-                id=item.id,
-                watchlist_id=item.watchlist_id,
-                instrument_id=item.instrument_id,
-                notes=item.notes,
-                created_at=item.created_at,
-            )
-            for item in (items or [])
-        ],
+        items=serialized_items,
     )
+
+
+def _resolve_or_provision_sql_instrument(
+    db: DbSession,
+    *,
+    raw_identifier: str,
+    request: Request | None,
+) -> Instrument:
+    """Resolve an SQL Instrument by UUID, canonical code, or dynamic market catalog (provisioning if needed)."""
+    cleaned = raw_identifier.strip()
+    try:
+        parsed_uuid = uuid.UUID(cleaned)
+    except ValueError:
+        parsed_uuid = None
+
+    if parsed_uuid is not None:
+        existing = db.execute(select(Instrument).where(Instrument.id == parsed_uuid)).scalar_one_or_none()
+        if existing is not None:
+            return existing
+
+    upper = cleaned.upper()
+    sym_guess = cleaned[3:].upper() if cleaned.lower().startswith("in_") else (
+        cleaned[3:].upper() if cleaned.lower().startswith("us_") else (
+            upper.split(":", 1)[1] if ":" in upper else upper
+        )
+    )
+    existing_by_sym = db.execute(
+        select(Instrument).where(
+            (Instrument.canonical_code == upper) | (Instrument.symbol == sym_guess)
+        )
+    ).scalar_one_or_none()
+    if existing_by_sym is not None:
+        return existing_by_sym
+
+    providers = getattr(request.app.state, "market_providers", None) if request else None
+    if not providers:
+        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
+
+    domain_inst, _prov = _resolve_target_instrument(cleaned, providers)
+    existing_canonical = db.execute(
+        select(Instrument).where(Instrument.canonical_code == domain_inst.canonical_code)
+    ).scalar_one_or_none()
+    if existing_canonical is not None:
+        return existing_canonical
+
+    mkt_row = db.execute(
+        select(Market).where(Market.code == domain_inst.market_code.value)
+    ).scalar_one_or_none()
+    ex_row = db.execute(
+        select(Exchange).where(Exchange.code == domain_inst.exchange_code.value)
+    ).scalar_one_or_none()
+    if mkt_row is None or ex_row is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="Market or exchange is not seeded.")
+
+    sql_inst = Instrument(
+        market_id=mkt_row.id,
+        exchange_id=ex_row.id,
+        symbol=domain_inst.symbol,
+        canonical_code=domain_inst.canonical_code,
+        company_name=domain_inst.company_name,
+        asset_type=domain_inst.asset_type,
+        sector=domain_inst.sector,
+        currency=domain_inst.currency,
+        tick_size=domain_inst.tick_size,
+        lot_size=domain_inst.lot_size,
+        provider_symbols=dict(domain_inst.provider_symbols or {}),
+        is_active=True,
+    )
+    db.add(sql_inst)
+    db.flush()
+    return sql_inst
 
 
 def _get_owned_watchlist_or_404(
@@ -198,6 +359,7 @@ def update_my_preferences(
 
 @router.get("/watchlists", response_model=list[WatchlistResponse])
 def list_my_watchlists(
+    request: Request,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
 ) -> list[WatchlistResponse]:
@@ -210,6 +372,18 @@ def list_my_watchlists(
         .scalars()
         .all()
     )
+    if not watchlists:
+        default_wl = Watchlist(
+            user_id=auth.user.id,
+            name="My Watchlist",
+            market_scope="IN",
+            is_default=True,
+        )
+        db.add(default_wl)
+        db.commit()
+        db.refresh(default_wl)
+        watchlists = [default_wl]
+
     items = list(
         db.execute(
             select(WatchlistItem)
@@ -219,11 +393,25 @@ def list_my_watchlists(
         .scalars()
         .all()
     )
+    inst_ids = list({it.instrument_id for it in items})
+    sql_instruments = {
+        row.id: row
+        for row in (
+            db.execute(select(Instrument).where(Instrument.id.in_(inst_ids))).scalars().all()
+            if inst_ids
+            else []
+        )
+    }
+    live_quotes = _fetch_watchlist_quotes(request, sql_instruments)
+
     items_by_wl: dict[uuid.UUID, list[WatchlistItem]] = {}
     for item in items:
         items_by_wl.setdefault(item.watchlist_id, []).append(item)
 
-    return [_serialize_watchlist(wl, items_by_wl.get(wl.id, [])) for wl in watchlists]
+    return [
+        _serialize_watchlist(wl, items_by_wl.get(wl.id, []), sql_instruments, live_quotes)
+        for wl in watchlists
+    ]
 
 
 @router.post(
@@ -252,6 +440,7 @@ def create_watchlist(
 @router.get("/watchlists/{watchlist_id}", response_model=WatchlistResponse)
 def get_watchlist(
     watchlist_id: uuid.UUID,
+    request: Request,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
 ) -> WatchlistResponse:
@@ -268,7 +457,17 @@ def get_watchlist(
         .scalars()
         .all()
     )
-    return _serialize_watchlist(wl, items)
+    inst_ids = list({it.instrument_id for it in items})
+    sql_instruments = {
+        row.id: row
+        for row in (
+            db.execute(select(Instrument).where(Instrument.id.in_(inst_ids))).scalars().all()
+            if inst_ids
+            else []
+        )
+    }
+    live_quotes = _fetch_watchlist_quotes(request, sql_instruments)
+    return _serialize_watchlist(wl, items, sql_instruments, live_quotes)
 
 
 @router.patch(
@@ -328,15 +527,14 @@ def delete_watchlist(
 def add_watchlist_item(
     watchlist_id: uuid.UUID,
     payload: WatchlistItemCreateRequest,
+    request: Request,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
 ) -> WatchlistItemResponse:
     wl = _get_owned_watchlist_or_404(db, user_id=auth.user.id, watchlist_id=watchlist_id)
-    instrument = db.execute(
-        select(Instrument).where(Instrument.id == payload.instrument_id)
-    ).scalar_one_or_none()
-    if instrument is None:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
+    instrument = _resolve_or_provision_sql_instrument(
+        db, raw_identifier=payload.instrument_id, request=request
+    )
 
     item = WatchlistItem(
         watchlist_id=wl.id,
@@ -352,14 +550,22 @@ def add_watchlist_item(
         raise APIError(
             status_code=409,
             code="CONFLICT",
-            message="Instrument is already in this watchlist.",
+            message=f"{instrument.canonical_code} is already in this watchlist.",
         ) from None
 
     db.refresh(item)
+    live_quotes = _fetch_watchlist_quotes(request, {instrument.id: instrument})
+    q_vals = live_quotes.get(instrument.id)
     return WatchlistItemResponse(
         id=item.id,
         watchlist_id=item.watchlist_id,
         instrument_id=item.instrument_id,
+        symbol=instrument.symbol,
+        canonical_code=instrument.canonical_code,
+        company_name=instrument.company_name,
+        currency=instrument.currency,
+        last_price=q_vals[0] if q_vals else None,
+        change_pct=q_vals[1] if q_vals else None,
         notes=item.notes,
         created_at=item.created_at,
     )

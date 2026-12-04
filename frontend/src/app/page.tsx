@@ -86,6 +86,7 @@ export default function TradingIntelligenceDashboardPage() {
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null);
   const [userPrefs, setUserPrefs] = useState<UserPreferences | null>(null);
   const [selectedSignal, setSelectedSignal] = useState<TradingSignalItem | null>(null);
+  const [selectedSymbol, setSelectedSymbol] = useState<string | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
@@ -311,7 +312,7 @@ export default function TradingIntelligenceDashboardPage() {
               onSelectSignal={setSelectedSignal}
             />
           ) : activeNav === "stock-analysis" ? (
-            <StockAnalysisView marketScope={marketScope} />
+            <StockAnalysisView marketScope={marketScope} initialSymbol={selectedSymbol} />
           ) : activeNav === "news" ? (
             <NewsAndDisclosuresView
               marketScope={marketScope}
@@ -322,7 +323,14 @@ export default function TradingIntelligenceDashboardPage() {
           ) : activeNav === "ai-analyst" ? (
             <AIAnalystView marketScope={marketScope} />
           ) : activeNav === "watchlist" ? (
-            <WatchlistView watchlists={watchlists} onRefresh={loadDashboardData} />
+            <WatchlistView
+              watchlists={watchlists}
+              onRefresh={loadDashboardData}
+              onInspectSymbol={(sym) => {
+                setSelectedSymbol(sym);
+                setActiveNav("stock-analysis");
+              }}
+            />
           ) : activeNav === "notifications" ? (
             <NotificationsView
               notifications={notifications}

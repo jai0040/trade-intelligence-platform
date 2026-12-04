@@ -75,7 +75,7 @@ class WatchlistUpdateRequest(BaseModel):
 
 
 class WatchlistItemCreateRequest(BaseModel):
-    instrument_id: uuid.UUID
+    instrument_id: str = Field(..., min_length=1, max_length=100)
     notes: str | None = Field(default=None, max_length=1000)
 
 
@@ -83,6 +83,12 @@ class WatchlistItemResponse(BaseModel):
     id: uuid.UUID
     watchlist_id: uuid.UUID
     instrument_id: uuid.UUID
+    symbol: str | None = None
+    canonical_code: str | None = None
+    company_name: str | None = None
+    currency: str = "INR"
+    last_price: Decimal | None = None
+    change_pct: Decimal | None = None
     notes: str | None
     created_at: datetime
 
