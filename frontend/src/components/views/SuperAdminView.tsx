@@ -579,10 +579,28 @@ export function SuperAdminView() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
-                <p className="text-[11px] text-muted-foreground">
-                  Password must be 10+ characters with uppercase, lowercase, digit, and special character.
-                </p>
+              <div className="flex items-center justify-between flex-wrap gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  {[
+                    { ok: newUserPassword.length >= 10, label: "10+ chars" },
+                    { ok: /[A-Z]/.test(newUserPassword), label: "Uppercase (A-Z)" },
+                    { ok: /[a-z]/.test(newUserPassword), label: "Lowercase (a-z)" },
+                    { ok: /\d/.test(newUserPassword), label: "Number (0-9)" },
+                    { ok: /[^A-Za-z0-9]/.test(newUserPassword), label: "Symbol (@#$)" },
+                  ].map((rule) => (
+                    <span
+                      key={rule.label}
+                      className={cn(
+                        "px-2 py-0.5 rounded border",
+                        rule.ok
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                          : "border-border bg-muted/30 text-muted-foreground"
+                      )}
+                    >
+                      {rule.ok ? "✓" : "•"} {rule.label}
+                    </span>
+                  ))}
+                </div>
                 <div className="flex gap-2">
                   <button
                     type="button"

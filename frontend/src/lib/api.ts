@@ -12,13 +12,36 @@ export interface ApiErrorPayload {
   details?: Record<string, unknown>;
 }
 
+function formatApiErrorMessage(payload: ApiErrorPayload): string {
+  const detailsErrors = payload.details?.errors;
+  if (Array.isArray(detailsErrors) && detailsErrors.length > 0) {
+    const formatted = detailsErrors
+      .map((entry) => {
+        const err = entry as { loc?: unknown[]; msg?: string };
+        const rawMsg = String(err.msg ?? "").replace(/^Value error,\s*/i, "");
+        const field = Array.isArray(err.loc) && err.loc.length > 0
+          ? String(err.loc[err.loc.length - 1])
+          : "";
+        if (!rawMsg) return "";
+        return field && !rawMsg.toLowerCase().includes(field.toLowerCase())
+          ? `${field}: ${rawMsg}`
+          : rawMsg;
+      })
+      .filter(Boolean);
+    if (formatted.length > 0) {
+      return formatted.join(" • ");
+    }
+  }
+  return payload.message;
+}
+
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: Record<string, unknown>;
 
   constructor(status: number, payload: ApiErrorPayload) {
-    super(payload.message);
+    super(formatApiErrorMessage(payload));
     this.name = "ApiRequestError";
     this.status = status;
     this.code = payload.code;
