@@ -64,7 +64,7 @@ interface NavItem {
 }
 
 const SUBSCRIBER_NAV: NavItem[] = [
-  { id: "overview", label: "Overview Dashboard", icon: LayoutDashboard },
+  { id: "overview", label: "Dashboard", icon: LayoutDashboard },
   { id: "india-market", label: "India Market (NSE/BSE)", icon: TrendingUp },
   { id: "us-market", label: "US Market (NASDAQ/NYSE)", icon: Globe },
   { id: "market-overview", label: "Market Overview", icon: Activity },

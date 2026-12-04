@@ -14,6 +14,7 @@ import {
   NotificationsView,
 } from "@/components/views/NotificationsAndSettingsView";
 import { OverviewView } from "@/components/views/OverviewView";
+import { MarketOverviewView } from "@/components/views/MarketOverviewView";
 import { PerformanceView } from "@/components/views/PerformanceView";
 import { ScannerAndSignalsView } from "@/components/views/ScannerAndSignalsView";
 import { StockAnalysisView } from "@/components/views/StockAnalysisView";
@@ -262,7 +263,7 @@ export default function TradingIntelligenceDashboardPage() {
             </button>
           </div>
 
-          {activeNav === "overview" || activeNav === "market-overview" ? (
+          {activeNav === "overview" ? (
             <OverviewView
               marketScope={marketScope}
               marketStatuses={marketStatuses}
@@ -272,6 +273,16 @@ export default function TradingIntelligenceDashboardPage() {
               performance={performance}
               onSelectSignal={setSelectedSignal}
               onOpenScanner={() => setActiveNav("opportunities")}
+            />
+          ) : activeNav === "market-overview" ? (
+            <MarketOverviewView
+              marketScope={marketScope}
+              marketStatuses={marketStatuses}
+              indices={indices}
+              scannerHits={scannerHits}
+              signals={signals}
+              onSelectSignal={setSelectedSignal}
+              onOpenStockAnalysis={() => setActiveNav("stock-analysis")}
             />
           ) : activeNav === "scanner" ? (
             <ScannerAndSignalsView
