@@ -423,6 +423,57 @@ export const fetchInstrumentBars = (
     `/api/v1/instruments/${encodeURIComponent(instrumentId)}/bars?timeframe=${timeframe}&limit=${limit}`
   );
 
+export interface InstrumentPerformanceMetrics {
+  perf_1w_pct: string | null;
+  perf_1m_pct: string | null;
+  perf_3m_pct: string | null;
+  perf_6m_pct: string | null;
+  perf_1y_pct: string | null;
+  day_high: string | null;
+  day_low: string | null;
+  fifty_two_week_high: string | null;
+  fifty_two_week_low: string | null;
+  pct_from_52w_high: string | null;
+  pct_from_52w_low: string | null;
+  sma_20: string | null;
+  sma_50: string | null;
+  sma_200: string | null;
+  rsi_14: string | null;
+  trend_label: string;
+}
+
+export interface StockNewsHeadlineItem {
+  title: string;
+  source: string;
+  published_at: string;
+  url: string;
+}
+
+export interface InstrumentDossierResponse {
+  instrument: InstrumentSummary;
+  overview_summary: string;
+  source_provider: string;
+  data_sources: string[];
+  live_quote?: LiveQuoteSnapshot | null;
+  performance: InstrumentPerformanceMetrics;
+  news: StockNewsHeadlineItem[];
+  active_signal_count: number;
+  latest_signal_summary?: {
+    id: string;
+    signal_type: string;
+    strategy: string;
+    entry_price: string;
+    stop_loss: string;
+    target_price: string;
+    confidence_score: number;
+  } | null;
+}
+
+export const fetchInstrumentDossier = (instrumentId: string) =>
+  apiFetch<InstrumentDossierResponse>(
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/dossier`
+  );
+
 // --- Scanner, Signals, News, Disclosures, Sizing, AI ---
 export const fetchScannerResults = (params: {
   market?: "ALL" | "IN" | "US";

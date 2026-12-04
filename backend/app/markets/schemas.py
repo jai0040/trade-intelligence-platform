@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -92,3 +92,41 @@ class InstrumentBarsResponse(BaseModel):
     data_freshness: DataFreshnessResponse
     live_quote: LiveQuoteResponse | None = None
     bars: list[OHLCVBarResponse]
+
+
+class InstrumentPerformanceMetrics(BaseModel):
+    perf_1w_pct: Decimal | None = None
+    perf_1m_pct: Decimal | None = None
+    perf_3m_pct: Decimal | None = None
+    perf_6m_pct: Decimal | None = None
+    perf_1y_pct: Decimal | None = None
+    day_high: Decimal | None = None
+    day_low: Decimal | None = None
+    fifty_two_week_high: Decimal | None = None
+    fifty_two_week_low: Decimal | None = None
+    pct_from_52w_high: Decimal | None = None
+    pct_from_52w_low: Decimal | None = None
+    sma_20: Decimal | None = None
+    sma_50: Decimal | None = None
+    sma_200: Decimal | None = None
+    rsi_14: Decimal | None = None
+    trend_label: str = "Neutral"
+
+
+class StockNewsHeadlineResponse(BaseModel):
+    title: str
+    source: str
+    published_at: str
+    url: str
+
+
+class InstrumentDossierResponse(BaseModel):
+    instrument: InstrumentSummaryResponse
+    overview_summary: str
+    source_provider: str
+    data_sources: list[str]
+    live_quote: LiveQuoteResponse | None = None
+    performance: InstrumentPerformanceMetrics
+    news: list[StockNewsHeadlineResponse]
+    active_signal_count: int = 0
+    latest_signal_summary: dict[str, Any] | None = None

@@ -12,12 +12,14 @@ from app.core.config import Settings
 from app.markets.schemas import (
     IndexSnapshotResponse,
     InstrumentBarsResponse,
+    InstrumentDossierResponse,
     InstrumentSummaryResponse,
     MarketStatusResponse,
 )
 from app.markets.service import (
     build_all_market_statuses,
     fetch_instrument_bars,
+    fetch_instrument_dossier,
     fetch_market_indices,
     search_instruments,
 )
@@ -116,3 +118,21 @@ def get_instrument_bars_endpoint(
         settings=settings,
     )
     return InstrumentBarsResponse(**payload)
+
+
+@router.get("/instruments/{instrument_id}/dossier", response_model=InstrumentDossierResponse)
+def get_instrument_dossier_endpoint(
+    instrument_id: str,
+    request: Request,
+    _auth: AuthContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_app_settings),
+) -> InstrumentDossierResponse:
+    """Return full stock profile, 52W/multi-period performance, technicals, active signals & live news."""
+    payload = fetch_instrument_dossier(
+        instrument_id,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+        settings=settings,
+        signals_hub=getattr(request.app.state, "signals_hub", None),
+    )
+    return InstrumentDossierResponse(**payload)

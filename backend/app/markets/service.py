@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import threading
 import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -240,9 +245,22 @@ def search_instruments(
         else [MarketCode(market_filter.upper())]
     )
     matches: list[Instrument] = []
+    seen_ids: set[str] = set()
     for mkt in markets:
+        provider = providers[mkt]
+        catalog_fn = getattr(provider, "search_catalog", None)
+        if callable(catalog_fn):
+            try:
+                for inst in catalog_fn(query, limit=30):
+                    if inst.instrument_id not in seen_ids:
+                        matches.append(inst)
+                        seen_ids.add(inst.instrument_id)
+                continue
+            except ProviderUnavailableError:
+                continue
+
         try:
-            universe = providers[mkt].get_universe(mkt)
+            universe = provider.get_universe(mkt)
         except ProviderUnavailableError:
             continue
         for inst in universe:
@@ -250,9 +268,30 @@ def search_instruments(
                 needle in inst.symbol.upper()
                 or needle in inst.canonical_code.upper()
                 or needle in inst.company_name.upper()
-            ):
+            ) and inst.instrument_id not in seen_ids:
                 matches.append(inst)
+                seen_ids.add(inst.instrument_id)
     return matches[:50]
+
+
+def _resolve_target_instrument(
+    instrument_id: str,
+    providers: dict[MarketCode, MarketDataProvider],
+) -> tuple[Instrument, MarketDataProvider]:
+    for mkt in (MarketCode.IN, MarketCode.US):
+        cand_provider = providers[mkt]
+        try:
+            for inst in cand_provider.get_universe(mkt):
+                if inst.instrument_id == instrument_id or inst.canonical_code.upper() == instrument_id.upper():
+                    return inst, cand_provider
+        except ProviderUnavailableError:
+            continue
+        resolve_fn = getattr(cand_provider, "resolve_instrument", None)
+        if callable(resolve_fn):
+            resolved = resolve_fn(instrument_id)
+            if resolved is not None:
+                return resolved, cand_provider
+    raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
 
 
 def fetch_instrument_bars(
@@ -266,24 +305,7 @@ def fetch_instrument_bars(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     now = now_utc or datetime.now(timezone.utc)
-    target: Instrument | None = None
-    provider: MarketDataProvider | None = None
-
-    for mkt in (MarketCode.IN, MarketCode.US):
-        cand_provider = providers[mkt]
-        try:
-            for inst in cand_provider.get_universe(mkt):
-                if inst.instrument_id == instrument_id or inst.canonical_code.upper() == instrument_id.upper():
-                    target = inst
-                    provider = cand_provider
-                    break
-        except ProviderUnavailableError:
-            continue
-        if target is not None:
-            break
-
-    if target is None or provider is None:
-        raise APIError(status_code=404, code="NOT_FOUND", message="Instrument not found.")
+    target, provider = _resolve_target_instrument(instrument_id, providers)
 
     lookback_days = (
         150 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
@@ -415,4 +437,318 @@ def fetch_instrument_bars(
         },
         "live_quote": live_quote_payload,
         "bars": chart_bars,
+    }
+
+
+_DOSSIER_LOCK = threading.Lock()
+_YF_CHART_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_RSS_NEWS_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+
+
+def _quantize_2(val: float | Decimal | None) -> Decimal | None:
+    if val is None:
+        return None
+    return Decimal(str(val)).quantize(Decimal("0.01"))
+
+
+def _compute_rsi_14(closes: list[float]) -> Decimal | None:
+    if len(closes) < 15:
+        return None
+    gains: list[float] = []
+    losses: list[float] = []
+    for idx in range(len(closes) - 14, len(closes)):
+        diff = closes[idx] - closes[idx - 1]
+        gains.append(max(diff, 0.0))
+        losses.append(max(-diff, 0.0))
+    avg_gain = sum(gains) / 14.0
+    avg_loss = sum(losses) / 14.0
+    if avg_loss == 0.0:
+        return Decimal("100.00")
+    rs = avg_gain / avg_loss
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+    return Decimal(str(round(rsi, 2)))
+
+
+def _fetch_yahoo_1y_chart(symbol: str, exchange_code: ExchangeCode) -> dict[str, Any] | None:
+    """Fetch 1Y daily OHLCV + 52W metadata from Yahoo Finance (60s TTL)."""
+    suffix = ".NS" if exchange_code == ExchangeCode.NSE else (".BO" if exchange_code == ExchangeCode.BSE else "")
+    yf_sym = f"{symbol}{suffix}"
+    if exchange_code == ExchangeCode.NSE and symbol == "NIFTY50":
+        yf_sym = "^NSEI"
+    elif exchange_code == ExchangeCode.NSE and symbol == "BANKNIFTY":
+        yf_sym = "^NSEBANK"
+    elif exchange_code == ExchangeCode.BSE and symbol == "SENSEX":
+        yf_sym = "^BSESN"
+
+    now_ts = time.time()
+    with _DOSSIER_LOCK:
+        cached = _YF_CHART_CACHE.get(yf_sym)
+        if cached and (now_ts - cached[0]) < 60.0:
+            return cached[1]
+
+    try:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?range=1y&interval=1d"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
+        with urllib.request.urlopen(req, timeout=7) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        result_list = (payload.get("chart") or {}).get("result") or []
+        if not result_list:
+            return None
+        parsed = result_list[0]
+        with _DOSSIER_LOCK:
+            _YF_CHART_CACHE[yf_sym] = (now_ts, parsed)
+        return parsed
+    except Exception:
+        return None
+
+
+def _fetch_stock_news_rss(company_or_symbol: str, market_code: MarketCode) -> list[dict[str, str]]:
+    """Fetch live company news headlines from Google News RSS (120s TTL)."""
+    clean_q = f"{company_or_symbol} NSE stock" if market_code == MarketCode.IN else f"{company_or_symbol} stock"
+    now_ts = time.time()
+    with _DOSSIER_LOCK:
+        cached = _RSS_NEWS_CACHE.get(clean_q)
+        if cached and (now_ts - cached[0]) < 120.0:
+            return cached[1]
+
+    items_out: list[dict[str, str]] = []
+    try:
+        geo = "hl=en-IN&gl=IN&ceid=IN:en" if market_code == MarketCode.IN else "hl=en-US&gl=US&ceid=US:en"
+        url = f"https://news.google.com/rss/search?q={urllib.parse.quote(clean_q)}&{geo}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=7) as resp:
+            xml_bytes = resp.read()
+        root = ET.fromstring(xml_bytes)
+        for item in root.findall(".//item")[:8]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            source_el = item.find("source")
+            source_name = (source_el.text.strip() if source_el is not None and source_el.text else "Market News")
+            if title and link:
+                items_out.append(
+                    {
+                        "title": title,
+                        "source": source_name,
+                        "published_at": pub_date,
+                        "url": link,
+                    }
+                )
+        with _DOSSIER_LOCK:
+            _RSS_NEWS_CACHE[clean_q] = (now_ts, items_out)
+    except Exception:
+        pass
+    return items_out
+
+
+def fetch_instrument_dossier(
+    instrument_id: str,
+    *,
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    settings: Settings,
+    signals_hub: Any | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Return full stock profile, 52W/multi-period performance, technicals, active signals & live news."""
+    now = now_utc or datetime.now(timezone.utc)
+    target, provider = _resolve_target_instrument(instrument_id, providers)
+
+    q = None
+    try:
+        quotes = provider.get_quotes([target], as_of_utc=now)
+        q = quotes.get(target.instrument_id)
+    except ProviderUnavailableError:
+        q = None
+
+    yf_data = _fetch_yahoo_1y_chart(target.symbol, target.exchange_code)
+    data_sources: list[str] = [provider.provider_code]
+    closes: list[float] = []
+    high_52w: float | None = None
+    low_52w: float | None = None
+    day_high: float | None = None
+    day_low: float | None = None
+    company_name = target.company_name
+
+    if yf_data:
+        data_sources.append("yahoo_finance")
+        meta = yf_data.get("meta") or {}
+        if meta.get("longName"):
+            company_name = str(meta["longName"])
+        elif meta.get("shortName") and "(NSE Equity)" in company_name:
+            company_name = str(meta["shortName"])
+
+        if meta.get("fiftyTwoWeekHigh"):
+            high_52w = float(meta["fiftyTwoWeekHigh"])
+        if meta.get("fiftyTwoWeekLow"):
+            low_52w = float(meta["fiftyTwoWeekLow"])
+        if meta.get("regularMarketDayHigh"):
+            day_high = float(meta["regularMarketDayHigh"])
+        if meta.get("regularMarketDayLow"):
+            day_low = float(meta["regularMarketDayLow"])
+
+        raw_closes = (
+            ((yf_data.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+        )
+        closes = [float(c) for c in raw_closes if c is not None and float(c) > 0]
+
+    # Fallback to provider 1d bars if Yahoo daily closes unavailable
+    if len(closes) < 15:
+        try:
+            daily_bars = provider.get_bars(target, "1d", now - timedelta(days=150), now)
+            closes = [float(b.close) for b in daily_bars if b.close > Decimal("0")]
+            if daily_bars and day_high is None:
+                day_high = float(daily_bars[-1].high)
+                day_low = float(daily_bars[-1].low)
+            if daily_bars and high_52w is None:
+                high_52w = max(float(b.high) for b in daily_bars)
+                low_52w = min(float(b.low) for b in daily_bars)
+        except ProviderUnavailableError:
+            pass
+
+    live_price = float(q.last_price) if q is not None else (closes[-1] if closes else 0.0)
+    if high_52w is None and closes:
+        high_52w = max(closes + ([live_price] if live_price > 0 else []))
+    if low_52w is None and closes:
+        low_52w = min(closes + ([live_price] if live_price > 0 else []))
+
+    def _return_pct(lookback_sessions: int) -> Decimal | None:
+        if live_price <= 0 or len(closes) <= lookback_sessions:
+            return None
+        ref = closes[-(lookback_sessions + 1)]
+        if ref <= 0:
+            return None
+        return _quantize_2(((live_price - ref) / ref) * 100.0)
+
+    sma_20 = _quantize_2(sum(closes[-20:]) / 20.0) if len(closes) >= 20 else None
+    sma_50 = _quantize_2(sum(closes[-50:]) / 50.0) if len(closes) >= 50 else None
+    sma_200 = _quantize_2(sum(closes[-200:]) / 200.0) if len(closes) >= 200 else None
+    rsi_14 = _compute_rsi_14(closes)
+
+    trend_label = "Neutral / Sideways"
+    if live_price > 0 and sma_20 is not None:
+        s20 = float(sma_20)
+        s50 = float(sma_50) if sma_50 is not None else s20
+        if live_price > s20 and s20 >= s50:
+            trend_label = "Strong Bullish Uptrend"
+        elif live_price > s20:
+            trend_label = "Short-Term Bullish (Above SMA-20)"
+        elif live_price < s20 and s20 <= s50:
+            trend_label = "Bearish Downtrend"
+        else:
+            trend_label = "Weak / Pulling Back"
+
+    pct_from_high = (
+        _quantize_2(((live_price - high_52w) / high_52w) * 100.0)
+        if high_52w and high_52w > 0 and live_price > 0
+        else None
+    )
+    pct_from_low = (
+        _quantize_2(((live_price - low_52w) / low_52w) * 100.0)
+        if low_52w and low_52w > 0 and live_price > 0
+        else None
+    )
+
+    news_query = company_name if "(NSE Equity)" not in company_name else target.symbol
+    news_items = _fetch_stock_news_rss(news_query, target.market_code)
+    if news_items:
+        data_sources.append("google_news_rss")
+
+    live_quote_payload: dict[str, Any] | None = None
+    if q is not None:
+        chg = q.last_price - q.prev_close
+        chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
+        live_quote_payload = {
+            "last_price": q.last_price,
+            "prev_close": q.prev_close,
+            "change": chg,
+            "change_pct": chg_pct.quantize(Decimal("0.01")),
+            "volume": q.volume,
+            "quote_timestamp_utc": q.quote_timestamp_utc,
+        }
+    elif yf_data and live_price > 0:
+        prev_c = Decimal(str((yf_data.get("meta") or {}).get("chartPreviousClose") or live_price))
+        lp_dec = Decimal(str(live_price))
+        chg = lp_dec - prev_c
+        chg_pct = ((chg / prev_c) * Decimal("100")) if prev_c > Decimal("0") else Decimal("0")
+        live_quote_payload = {
+            "last_price": lp_dec.quantize(Decimal("0.05")),
+            "prev_close": prev_c.quantize(Decimal("0.05")),
+            "change": chg.quantize(Decimal("0.05")),
+            "change_pct": chg_pct.quantize(Decimal("0.01")),
+            "volume": int((yf_data.get("meta") or {}).get("regularMarketVolume") or 0),
+            "quote_timestamp_utc": now,
+        }
+
+    matching_signals = []
+    if signals_hub is not None:
+        matching_signals = [
+            s
+            for s in getattr(signals_hub, "signals", [])
+            if s.get("instrument_id") == target.instrument_id
+            or s.get("canonical_code") == target.canonical_code
+        ]
+
+    latest_sig = matching_signals[0] if matching_signals else None
+    latest_sig_summary = (
+        {
+            "id": latest_sig["id"],
+            "signal_type": latest_sig["signal_type"],
+            "strategy": latest_sig["strategy"],
+            "entry_price": latest_sig["entry_price"],
+            "stop_loss": latest_sig["stop_loss"],
+            "target_price": latest_sig["target_price"],
+            "confidence_score": latest_sig["confidence_score"],
+        }
+        if latest_sig
+        else None
+    )
+
+    overview_summary = (
+        f"{company_name} ({target.canonical_code}) — Listed {target.exchange_code.value} equity "
+        f"(Lot size: {target.lot_size}, Tick: ₹{target.tick_size}). Trend: {trend_label}."
+    )
+
+    return {
+        "instrument": {
+            "instrument_id": target.instrument_id,
+            "market_code": target.market_code.value,
+            "exchange_code": target.exchange_code.value,
+            "symbol": target.symbol,
+            "canonical_code": target.canonical_code,
+            "company_name": company_name,
+            "asset_type": target.asset_type,
+            "currency": target.currency,
+            "tick_size": target.tick_size,
+            "lot_size": target.lot_size,
+            "sector": target.sector,
+        },
+        "overview_summary": overview_summary,
+        "source_provider": provider.provider_code,
+        "data_sources": data_sources,
+        "live_quote": live_quote_payload,
+        "performance": {
+            "perf_1w_pct": _return_pct(5),
+            "perf_1m_pct": _return_pct(21),
+            "perf_3m_pct": _return_pct(63),
+            "perf_6m_pct": _return_pct(126),
+            "perf_1y_pct": _return_pct(min(245, len(closes) - 1)) if len(closes) > 126 else None,
+            "day_high": _quantize_2(day_high),
+            "day_low": _quantize_2(day_low),
+            "fifty_two_week_high": _quantize_2(high_52w),
+            "fifty_two_week_low": _quantize_2(low_52w),
+            "pct_from_52w_high": pct_from_high,
+            "pct_from_52w_low": pct_from_low,
+            "sma_20": sma_20,
+            "sma_50": sma_50,
+            "sma_200": sma_200,
+            "rsi_14": rsi_14,
+            "trend_label": trend_label,
+        },
+        "news": news_items,
+        "active_signal_count": len(matching_signals),
+        "latest_signal_summary": latest_sig_summary,
     }

@@ -13,12 +13,15 @@ import json
 import logging
 import math
 import struct
+import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from data_providers.base import MarketDataProvider
@@ -108,8 +111,12 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self._quote_lock = threading.Lock()
         self._bars_lock = threading.Lock()
         self._rate_lock = threading.Lock()
+        self._catalog_lock = threading.Lock()
         self._quote_cache: dict[str, tuple[float, QuoteSnapshot]] = {}
         self._bars_cache: dict[tuple[str, str], tuple[float, datetime, list[OHLCVBar]]] = {}
+        self._catalog_by_symbol: dict[str, dict[str, Any]] = {}
+        self._catalog_loaded_at: float = 0.0
+        self._yf_name_cache: dict[str, str] = {}
         self._last_hist_req_ts: float = 0.0
         self._last_api_ts: float = 0.0
         self._historical_blocked_until: float = 0.0
@@ -272,6 +279,244 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 )
             )
         return instruments
+
+    def _build_nse_instrument(
+        self,
+        sym: str,
+        *,
+        token: str,
+        angel_symbol: str,
+        company_name: str,
+        tick: Decimal = Decimal("0.05"),
+        lot_size: int = 1,
+        sector: str = "NSE Equity",
+    ) -> Instrument:
+        return Instrument(
+            instrument_id=f"in_{sym.lower()}",
+            market_code=MarketCode.IN,
+            exchange_code=ExchangeCode.NSE,
+            symbol=sym,
+            canonical_code=f"NSE:{sym}",
+            company_name=company_name,
+            asset_type=AssetType.EQUITY.value,
+            currency="INR",
+            tick_size=tick,
+            lot_size=lot_size,
+            sector=sector,
+            provider_symbols={
+                "angelone": token,
+                "angelone_symbol": angel_symbol,
+            },
+        )
+
+    def _ensure_catalog_loaded(self) -> None:
+        """Lazy-load AngelOne's full NSE equity catalog from disk cache or OpenAPI Scrip Master."""
+        now_ts = time.time()
+        with self._catalog_lock:
+            if self._catalog_by_symbol and (now_ts - self._catalog_loaded_at) < 86400.0:
+                return
+
+            cache_path = Path(tempfile.gettempdir()) / "angelone_nse_catalog_v1.json"
+            if cache_path.exists() and (now_ts - cache_path.stat().st_mtime) < 86400.0:
+                try:
+                    raw = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and raw:
+                        self._catalog_by_symbol = raw
+                        self._catalog_loaded_at = now_ts
+                        return
+                except Exception:
+                    pass
+
+            catalog: dict[str, dict[str, Any]] = {}
+            try:
+                req = urllib.request.Request(
+                    "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(rows, list):
+                    for item in rows:
+                        if (
+                            item.get("exch_seg") == "NSE"
+                            and str(item.get("symbol", "")).endswith("-EQ")
+                            and item.get("token")
+                        ):
+                            sym = str(item.get("name") or "").strip().upper()
+                            if not sym:
+                                sym = str(item["symbol"]).removesuffix("-EQ").upper()
+                            tick_raw = item.get("tick_size") or "0.05"
+                            try:
+                                tick_num = float(tick_raw)
+                                # AngelOne Scrip Master reports tick_size in paise (e.g. 5.0 -> 0.05 INR)
+                                tick_val = str(round(tick_num / 100.0, 4)) if tick_num >= 1.0 else str(tick_num)
+                            except Exception:
+                                tick_val = "0.05"
+                            catalog[sym] = {
+                                "sym": sym,
+                                "tsym": str(item["symbol"]),
+                                "tok": str(item["token"]),
+                                "lot": max(1, int(item.get("lotsize") or 1)),
+                                "tick": tick_val,
+                            }
+                if catalog:
+                    try:
+                        cache_path.write_text(json.dumps(catalog), encoding="utf-8")
+                    except Exception:
+                        pass
+            except Exception as exc:
+                logger.info("AngelOne OpenAPI Scrip Master unavailable (%s); using built-in list.", exc)
+
+            if not catalog:
+                for sym, meta in ANGELONE_NSE_SCRIP_TOKENS.items():
+                    catalog[sym] = {
+                        "sym": sym,
+                        "tsym": meta["symbol"],
+                        "tok": meta["token"],
+                        "lot": 1,
+                        "tick": str(meta["tick"]),
+                    }
+
+            self._catalog_by_symbol = catalog
+            self._catalog_loaded_at = now_ts
+
+    def _lookup_yahoo_company_names(self, query: str) -> list[tuple[str, str]]:
+        """Query Yahoo Finance autocomplete for .NS equities so users can search by company name."""
+        results: list[tuple[str, str]] = []
+        try:
+            url = (
+                "https://query1.finance.yahoo.com/v1/finance/search?q="
+                + urllib.parse.quote(query)
+                + "&quotesCount=10&newsCount=0"
+            )
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            )
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for q in data.get("quotes", []):
+                ysym = str(q.get("symbol") or "").upper()
+                if not ysym.endswith(".NS"):
+                    continue
+                base_sym = ysym.removesuffix(".NS")
+                cname = str(q.get("longname") or q.get("shortname") or base_sym).strip()
+                results.append((base_sym, cname))
+                self._yf_name_cache[base_sym] = cname
+        except Exception:
+            pass
+        return results
+
+    def resolve_instrument(self, identifier: str) -> Instrument | None:
+        """Resolve any curated or OpenAPI-catalog NSE equity/index by id, canonical code, or symbol."""
+        cleaned = identifier.strip()
+        lowered = cleaned.lower()
+        upper = cleaned.upper()
+
+        for inst in self.get_universe(MarketCode.IN):
+            if (
+                inst.instrument_id == lowered
+                or inst.canonical_code.upper() == upper
+                or inst.symbol.upper() == upper
+            ):
+                return inst
+
+        self._ensure_catalog_loaded()
+        sym = upper
+        if lowered.startswith("in_"):
+            sym = lowered.removeprefix("in_").upper()
+        elif ":" in upper:
+            sym = upper.split(":", 1)[1]
+
+        entry = self._catalog_by_symbol.get(sym)
+        if not entry:
+            return None
+        company_name = self._yf_name_cache.get(sym) or f"{sym} (NSE Equity)"
+        return self._build_nse_instrument(
+            sym,
+            token=entry["tok"],
+            angel_symbol=entry["tsym"],
+            company_name=company_name,
+            tick=Decimal(str(entry.get("tick") or "0.05")),
+            lot_size=int(entry.get("lot") or 1),
+        )
+
+    def search_catalog(self, query: str, limit: int = 25) -> list[Instrument]:
+        """Search all AngelOne NSE equities & indices by symbol or full company name."""
+        needle = query.strip().upper()
+        matches: list[Instrument] = []
+        seen_ids: set[str] = set()
+
+        # 1. Exact/substring hits in fast curated universe first
+        for inst in self.get_universe(MarketCode.IN):
+            if (
+                not needle
+                or needle in inst.symbol.upper()
+                or needle in inst.canonical_code.upper()
+                or needle in inst.company_name.upper()
+            ):
+                matches.append(inst)
+                seen_ids.add(inst.instrument_id)
+
+        if not needle:
+            return matches[:limit]
+
+        self._ensure_catalog_loaded()
+
+        # 2. Enrich & resolve company-name searches via Yahoo Finance (e.g. 'Tata Steel' -> 'TATASTEEL')
+        for base_sym, cname in self._lookup_yahoo_company_names(query):
+            inst_id = f"in_{base_sym.lower()}"
+            if inst_id in seen_ids:
+                continue
+            entry = self._catalog_by_symbol.get(base_sym)
+            if entry:
+                matches.append(
+                    self._build_nse_instrument(
+                        base_sym,
+                        token=entry["tok"],
+                        angel_symbol=entry["tsym"],
+                        company_name=cname,
+                        tick=Decimal(str(entry.get("tick") or "0.05")),
+                        lot_size=int(entry.get("lot") or 1),
+                    )
+                )
+                seen_ids.add(inst_id)
+
+        # 3. Direct symbol prefix + substring matches across all 2,800+ AngelOne NSE equities
+        prefix_hits: list[dict[str, Any]] = []
+        sub_hits: list[dict[str, Any]] = []
+        for sym, entry in self._catalog_by_symbol.items():
+            inst_id = f"in_{sym.lower()}"
+            if inst_id in seen_ids:
+                continue
+            if sym == needle:
+                prefix_hits.insert(0, entry)
+            elif sym.startswith(needle):
+                prefix_hits.append(entry)
+            elif needle in sym:
+                sub_hits.append(entry)
+
+        for entry in (prefix_hits + sub_hits):
+            if len(matches) >= limit:
+                break
+            sym = entry["sym"]
+            cname = self._yf_name_cache.get(sym) or f"{sym} (NSE Equity)"
+            inst_id = f"in_{sym.lower()}"
+            if inst_id in seen_ids:
+                continue
+            matches.append(
+                self._build_nse_instrument(
+                    sym,
+                    token=entry["tok"],
+                    angel_symbol=entry["tsym"],
+                    company_name=cname,
+                    tick=Decimal(str(entry.get("tick") or "0.05")),
+                    lot_size=int(entry.get("lot") or 1),
+                )
+            )
+            seen_ids.add(inst_id)
+
+        return matches[:limit]
 
     def get_quotes(
         self, instruments: list[Instrument], *, as_of_utc: datetime | None = None
