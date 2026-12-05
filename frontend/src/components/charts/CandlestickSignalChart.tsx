@@ -166,6 +166,9 @@ export function CandlestickSignalChart({
   const [showEma, setShowEma] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
   const [showRsiPane, setShowRsiPane] = useState(true);
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : true
+  );
   const [latestIndicators, setLatestIndicators] = useState<{
     ema10: number | null;
     ema20: number | null;
@@ -178,34 +181,52 @@ export function CandlestickSignalChart({
   const rsiPaneHeight = showRsiPane ? 116 : 0;
   const mainHeight = Math.max(260, height - rsiPaneHeight);
 
+  // Sync chart theme cleanly whenever Light/Dark mode is toggled
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncTheme = () => {
+      setIsDark(document.documentElement.classList.contains("dark"));
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+
   // 1. Initialize chart once per container/height/currency/timeframe
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     container.innerHTML = "";
-    const isDark = document.documentElement.classList.contains("dark");
+    const darkNow = document.documentElement.classList.contains("dark");
+    const bgHex = darkNow ? "#131722" : "#FFFFFF";
+    const textHex = darkNow ? "#94A3B8" : "#334155";
+    const gridColor = darkNow ? "rgba(148,163,184,0.07)" : "rgba(15,23,42,0.06)";
+    const borderCol = darkNow ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.15)";
+    const crossCol = darkNow ? "rgba(148,163,184,0.35)" : "rgba(51,65,85,0.35)";
+    const crossBg = darkNow ? "#1E293B" : "#334155";
 
     const chart = createChart(container, {
       height: mainHeight,
       width: container.clientWidth || 840,
       layout: {
-        background: { type: ColorType.Solid, color: "#131722" },
-        textColor: isDark ? "#94A3B8" : "#CBD5E1",
+        background: { type: ColorType.Solid, color: bgHex },
+        textColor: textHex,
       },
       grid: {
-        vertLines: { color: "rgba(148,163,184,0.07)" },
-        horzLines: { color: "rgba(148,163,184,0.07)" },
+        vertLines: { color: gridColor },
+        horzLines: { color: gridColor },
       },
       crosshair: {
-        vertLine: { color: "rgba(148,163,184,0.35)", labelBackgroundColor: "#1E293B" },
-        horzLine: { color: "rgba(148,163,184,0.35)", labelBackgroundColor: "#1E293B" },
+        vertLine: { color: crossCol, labelBackgroundColor: crossBg },
+        horzLine: { color: crossCol, labelBackgroundColor: crossBg },
       },
       localization: {
         timeFormatter: (time: UTCTimestamp) => formatExchangeTime(Number(time), currency, timeframe),
       },
       rightPriceScale: {
-        borderColor: "rgba(148,163,184,0.18)",
+        borderColor: borderCol,
         autoScale: true,
         scaleMargins: {
           top: 0.08,
@@ -213,7 +234,7 @@ export function CandlestickSignalChart({
         },
       },
       timeScale: {
-        borderColor: "rgba(148,163,184,0.18)",
+        borderColor: borderCol,
         timeVisible: timeframe !== "1d",
         secondsVisible: false,
         rightOffset: 6,
@@ -323,20 +344,20 @@ export function CandlestickSignalChart({
         height: 115,
         width: rsiContainer.clientWidth || container.clientWidth || 840,
         layout: {
-          background: { type: ColorType.Solid, color: "#131722" },
-          textColor: isDark ? "#94A3B8" : "#CBD5E1",
+          background: { type: ColorType.Solid, color: bgHex },
+          textColor: textHex,
         },
         grid: {
-          vertLines: { color: "rgba(148,163,184,0.07)" },
-          horzLines: { color: "rgba(148,163,184,0.07)" },
+          vertLines: { color: gridColor },
+          horzLines: { color: gridColor },
         },
         rightPriceScale: {
-          borderColor: "rgba(148,163,184,0.18)",
+          borderColor: borderCol,
           scaleMargins: { top: 0.1, bottom: 0.1 },
         },
         timeScale: {
           visible: false,
-          borderColor: "rgba(148,163,184,0.18)",
+          borderColor: borderCol,
           rightOffset: 6,
         },
       });
@@ -425,6 +446,33 @@ export function CandlestickSignalChart({
       rsiChart?.remove();
     };
   }, [height, mainHeight, showRsiPane, currency, timeframe]);
+
+  // Update chart colors live when user toggles Dark/Light theme without resetting zoom
+  useEffect(() => {
+    const bgHex = isDark ? "#131722" : "#FFFFFF";
+    const textHex = isDark ? "#94A3B8" : "#334155";
+    const gridColor = isDark ? "rgba(148,163,184,0.07)" : "rgba(15,23,42,0.06)";
+    const borderCol = isDark ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.15)";
+    const crossCol = isDark ? "rgba(148,163,184,0.35)" : "rgba(51,65,85,0.35)";
+    const crossBg = isDark ? "#1E293B" : "#334155";
+
+    chartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: bgHex }, textColor: textHex },
+      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
+      crosshair: {
+        vertLine: { color: crossCol, labelBackgroundColor: crossBg },
+        horzLine: { color: crossCol, labelBackgroundColor: crossBg },
+      },
+      rightPriceScale: { borderColor: borderCol },
+      timeScale: { borderColor: borderCol },
+    });
+    rsiChartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: bgHex }, textColor: textHex },
+      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
+      rightPriceScale: { borderColor: borderCol },
+      timeScale: { borderColor: borderCol },
+    });
+  }, [isDark]);
 
   // 2. Push bar updates in-place without tearing down zoom/scroll state
   useEffect(() => {
@@ -664,7 +712,7 @@ export function CandlestickSignalChart({
     return (
       <div
         style={{ height }}
-        className="rounded-xl border border-dashed border-border bg-[#131722] flex items-center justify-center text-xs text-muted-foreground"
+        className="rounded-xl border border-dashed border-border bg-card flex items-center justify-center text-xs text-muted-foreground"
       >
         OHLCV bars unavailable for this timeframe.
       </div>
@@ -693,39 +741,52 @@ export function CandlestickSignalChart({
   const sym = currency === "INR" ? "₹" : "$";
 
   return (
-    <div className="w-full rounded-xl overflow-hidden border border-border bg-[#131722]">
+    <div className="w-full rounded-xl overflow-hidden border border-border bg-white dark:bg-[#131722]">
       {/* Non-overlapping Top OHLCV + EMA / RSI Toolbar Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#10141f] px-3 py-2 text-[11px] font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-slate-50 dark:bg-[#10141f] px-3 py-2 text-[11px] font-mono">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-slate-200 font-semibold">
+          <span className="text-slate-800 dark:text-slate-200 font-semibold">
             {activeStats.timeText} {currency === "INR" ? "IST" : "ET"}
           </span>
-          <span className="text-slate-400">
-            O <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.open.toFixed(2)}</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            O{" "}
+            <span className={isUp ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
+              {sym}{activeStats.open.toFixed(2)}
+            </span>
           </span>
-          <span className="text-slate-400">
-            H <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.high.toFixed(2)}</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            H{" "}
+            <span className={isUp ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
+              {sym}{activeStats.high.toFixed(2)}
+            </span>
           </span>
-          <span className="text-slate-400">
-            L <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.low.toFixed(2)}</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            L{" "}
+            <span className={isUp ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
+              {sym}{activeStats.low.toFixed(2)}
+            </span>
           </span>
-          <span className="text-slate-400">
+          <span className="text-slate-500 dark:text-slate-400">
             C{" "}
-            <span className={isUp ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
+            <span
+              className={
+                isUp ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-red-600 dark:text-red-400 font-bold"
+              }
+            >
               {sym}{activeStats.close.toFixed(2)}
             </span>
           </span>
-          <span className={activeStats.change >= 0 ? "text-emerald-400" : "text-red-400"}>
+          <span className={activeStats.change >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
             {activeStats.change >= 0 ? "+" : ""}
             {activeStats.change.toFixed(2)} ({activeStats.changePct >= 0 ? "+" : ""}
             {activeStats.changePct.toFixed(2)}%)
           </span>
-          <span className="text-slate-400">
-            Vol <span className="text-sky-300">{formatVolume(activeStats.volume)}</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            Vol <span className="text-sky-600 dark:text-sky-300">{formatVolume(activeStats.volume)}</span>
           </span>
           {(isLive || !activeStats.isComplete) && (
-            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse" />
               LIVE
             </span>
           )}
@@ -733,17 +794,17 @@ export function CandlestickSignalChart({
 
         <div className="flex flex-wrap items-center gap-2 text-[10px]">
           {showEma && (
-            <div className="flex flex-wrap items-center gap-2 pr-2 border-r border-white/10">
-              <span className="text-amber-400">
+            <div className="flex flex-wrap items-center gap-2 pr-2 border-r border-border">
+              <span className="text-amber-600 dark:text-amber-400 font-semibold">
                 E10 {latestIndicators.ema10 ? latestIndicators.ema10.toFixed(1) : "—"}
               </span>
-              <span className="text-sky-400">
+              <span className="text-sky-600 dark:text-sky-400 font-semibold">
                 E20 {latestIndicators.ema20 ? latestIndicators.ema20.toFixed(1) : "—"}
               </span>
-              <span className="text-purple-400">
+              <span className="text-purple-600 dark:text-purple-400 font-semibold">
                 E50 {latestIndicators.ema50 ? latestIndicators.ema50.toFixed(1) : "—"}
               </span>
-              <span className="text-rose-400">
+              <span className="text-rose-600 dark:text-rose-400 font-semibold">
                 E200 {latestIndicators.ema200 ? latestIndicators.ema200.toFixed(1) : "—"}
               </span>
             </div>
@@ -753,7 +814,9 @@ export function CandlestickSignalChart({
               type="button"
               onClick={() => setShowEma((v) => !v)}
               className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showEma ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-slate-200"
+                showEma
+                  ? "bg-sky-500/20 text-sky-700 dark:text-sky-300"
+                  : "text-slate-500 dark:text-slate-400 hover:text-foreground"
               }`}
             >
               EMAs
@@ -762,7 +825,9 @@ export function CandlestickSignalChart({
               type="button"
               onClick={() => setShowMarkers((v) => !v)}
               className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showMarkers ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-slate-200"
+                showMarkers
+                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                  : "text-slate-500 dark:text-slate-400 hover:text-foreground"
               }`}
             >
               Signals
@@ -771,7 +836,9 @@ export function CandlestickSignalChart({
               type="button"
               onClick={() => setShowRsiPane((v) => !v)}
               className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showRsiPane ? "bg-purple-500/20 text-purple-300" : "text-slate-400 hover:text-slate-200"
+                showRsiPane
+                  ? "bg-purple-500/20 text-purple-700 dark:text-purple-300"
+                  : "text-slate-500 dark:text-slate-400 hover:text-foreground"
               }`}
             >
               RSI
@@ -782,12 +849,12 @@ export function CandlestickSignalChart({
 
       <div ref={containerRef} style={{ height: mainHeight }} className="w-full" />
       {showRsiPane && (
-        <div className="relative w-full border-t border-white/10 bg-[#131722]" style={{ height: 116 }}>
+        <div className="relative w-full border-t border-border bg-white dark:bg-[#131722]" style={{ height: 116 }}>
           <div className="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 text-[10px] font-mono">
-            <span className="text-purple-400 font-semibold">
+            <span className="text-purple-600 dark:text-purple-400 font-semibold">
               RSI(14) {latestIndicators.rsi14 !== null ? latestIndicators.rsi14.toFixed(1) : "—"}
             </span>
-            <span className="text-amber-400">
+            <span className="text-amber-600 dark:text-amber-400 font-semibold">
               RSI MA {latestIndicators.rsiMa14 !== null ? latestIndicators.rsiMa14.toFixed(1) : "—"}
             </span>
           </div>

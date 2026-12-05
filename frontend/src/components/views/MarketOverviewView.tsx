@@ -331,7 +331,7 @@ export function MarketOverviewView({
         {activeIndex && (
           <div>
             {barsLoading ? (
-              <div className="h-[360px] rounded-xl border border-border bg-[#131722] flex items-center justify-center text-xs text-muted-foreground">
+              <div className="h-[360px] rounded-xl border border-border bg-card flex items-center justify-center text-xs text-muted-foreground">
                 Loading {activeIndex.symbol} bars...
               </div>
             ) : (

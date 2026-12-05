@@ -453,11 +453,11 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                   interval={TV_INTERVAL_MAP[timeframe]}
                 />
               ) : barsLoading ? (
-                <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground bg-[#131722] rounded-xl border border-border">
+                <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground bg-card rounded-xl border border-border">
                   Loading live OHLCV candles...
                 </div>
               ) : barsError ? (
-                <div className="h-[560px] flex items-center justify-center gap-2 text-xs text-amber-400 bg-[#131722] rounded-xl border border-border">
+                <div className="h-[560px] flex items-center justify-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-card rounded-xl border border-border">
                   <AlertCircle className="h-4 w-4" />
                   <span>{barsError}</span>
                 </div>

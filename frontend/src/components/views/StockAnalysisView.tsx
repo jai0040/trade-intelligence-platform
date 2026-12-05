@@ -466,7 +466,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                 interval={TV_INTERVAL_MAP[timeframe]}
               />
             ) : loading ? (
-              <div className="h-[540px] flex items-center justify-center text-xs text-muted-foreground bg-[#131722] rounded-xl border border-border">
+              <div className="h-[540px] flex items-center justify-center text-xs text-muted-foreground bg-card rounded-xl border border-border">
                 Loading live OHLCV bars...
               </div>
             ) : (

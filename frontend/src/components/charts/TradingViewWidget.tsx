@@ -121,7 +121,7 @@ export const TradingViewWidget = memo(function TradingViewWidget({
 
   return (
     <div
-      className="w-full rounded-xl overflow-hidden border border-border bg-[#131722] shadow-2xl relative"
+      className="w-full rounded-xl overflow-hidden border border-border bg-card shadow-2xl relative"
       style={{
         height: heightValue,
         minHeight: heightValue,
