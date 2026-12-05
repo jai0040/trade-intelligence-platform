@@ -13,6 +13,7 @@ interface ScannerAndSignalsViewProps {
   scannerHits: ScannerHit[];
   signals: TradingSignalItem[];
   onSelectSignal: (signal: TradingSignalItem) => void;
+  onInspectSymbol?: (symbol: string) => void;
 }
 
 export function ScannerAndSignalsView({
@@ -22,6 +23,7 @@ export function ScannerAndSignalsView({
   scannerHits,
   signals,
   onSelectSignal,
+  onInspectSymbol,
 }: ScannerAndSignalsViewProps) {
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState<"ALL" | "BUY" | "SELL" | "WATCH">("ALL");
@@ -195,7 +197,15 @@ export function ScannerAndSignalsView({
                 {filteredHits
                   .slice((safePage - 1) * pageSize, safePage * pageSize)
                   .map((hit, idx) => (
-                    <tr key={`${hit.canonical_code}-${hit.setup_type}-${idx}`} className="hover:bg-muted/30">
+                    <tr
+                      key={`${hit.canonical_code}-${hit.setup_type}-${idx}`}
+                      onClick={() => onInspectSymbol?.(hit.symbol)}
+                      className={cn(
+                        "hover:bg-muted/30",
+                        onInspectSymbol && "cursor-pointer"
+                      )}
+                      title={onInspectSymbol ? `Open ${hit.symbol} chart with EMA 10/20/50/200 & RSI` : undefined}
+                    >
                       <td className="px-4 py-3">
                         <div className="font-semibold">{hit.canonical_code}</div>
                         <div className="font-sans text-[11px] text-muted-foreground">

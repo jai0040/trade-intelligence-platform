@@ -122,6 +122,19 @@ function calcRsiSeries(closes: number[], period = 14): (number | null)[] {
   return out;
 }
 
+function calcRsiMaSeries(rsiVals: (number | null)[], period = 14): (number | null)[] {
+  const out: (number | null)[] = new Array(rsiVals.length).fill(null);
+  const window: number[] = [];
+  for (let i = 0; i < rsiVals.length; i += 1) {
+    const val = rsiVals[i];
+    if (val === null) continue;
+    window.push(val);
+    if (window.length > period) window.shift();
+    out[i] = window.reduce((acc, v) => acc + v, 0) / window.length;
+  }
+  return out;
+}
+
 export function CandlestickSignalChart({
   bars,
   symbolKey = "",
@@ -134,7 +147,9 @@ export function CandlestickSignalChart({
   isLive = false,
 }: CandlestickSignalChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rsiContainerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const rsiChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const boundsSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -142,12 +157,15 @@ export function CandlestickSignalChart({
   const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiMaSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastViewKeyRef = useRef<string>("");
   const barLookupRef = useRef<Map<number, { bar: OHLCVBarItem; prevClose: number }>>(new Map());
   const [hovered, setHovered] = useState<HoveredBarStats | null>(null);
   const [showEma, setShowEma] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
+  const [showRsiPane, setShowRsiPane] = useState(true);
   const [latestIndicators, setLatestIndicators] = useState<{
     ema10: number | null;
     ema20: number | null;
@@ -156,6 +174,9 @@ export function CandlestickSignalChart({
     rsi14: number | null;
     rsiMa14: number | null;
   }>({ ema10: null, ema20: null, ema50: null, ema200: null, rsi14: null, rsiMa14: null });
+
+  const rsiPaneHeight = showRsiPane ? 116 : 0;
+  const mainHeight = Math.max(260, height - rsiPaneHeight);
 
   // 1. Initialize chart once per container/height/currency/timeframe
   useEffect(() => {
@@ -166,7 +187,7 @@ export function CandlestickSignalChart({
     const isDark = document.documentElement.classList.contains("dark");
 
     const chart = createChart(container, {
-      height,
+      height: mainHeight,
       width: container.clientWidth || 840,
       layout: {
         background: { type: ColorType.Solid, color: "#131722" },
@@ -294,10 +315,94 @@ export function CandlestickSignalChart({
     priceLinesRef.current = [];
     lastViewKeyRef.current = "";
 
+    let rsiChart: IChartApi | null = null;
+    const rsiContainer = rsiContainerRef.current;
+    if (showRsiPane && rsiContainer) {
+      rsiContainer.innerHTML = "";
+      rsiChart = createChart(rsiContainer, {
+        height: 115,
+        width: rsiContainer.clientWidth || container.clientWidth || 840,
+        layout: {
+          background: { type: ColorType.Solid, color: "#131722" },
+          textColor: isDark ? "#94A3B8" : "#CBD5E1",
+        },
+        grid: {
+          vertLines: { color: "rgba(148,163,184,0.07)" },
+          horzLines: { color: "rgba(148,163,184,0.07)" },
+        },
+        rightPriceScale: {
+          borderColor: "rgba(148,163,184,0.18)",
+          scaleMargins: { top: 0.1, bottom: 0.1 },
+        },
+        timeScale: {
+          visible: false,
+          borderColor: "rgba(148,163,184,0.18)",
+          rightOffset: 6,
+        },
+      });
+      const rsiLine = rsiChart.addLineSeries({
+        color: "#A855F7",
+        lineWidth: 2,
+        priceLineVisible: false,
+      });
+      const rsiMaLine = rsiChart.addLineSeries({
+        color: "#F59E0B",
+        lineWidth: 1,
+        priceLineVisible: false,
+      });
+      rsiLine.createPriceLine({
+        price: 70,
+        color: "rgba(239,68,68,0.45)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "70",
+      });
+      rsiLine.createPriceLine({
+        price: 50,
+        color: "rgba(148,163,184,0.4)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: "50",
+      });
+      rsiLine.createPriceLine({
+        price: 30,
+        color: "rgba(16,185,129,0.45)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "30",
+      });
+      rsiChartRef.current = rsiChart;
+      rsiLineSeriesRef.current = rsiLine;
+      rsiMaSeriesRef.current = rsiMaLine;
+
+      let syncing = false;
+      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (syncing || !range || !rsiChart) return;
+        syncing = true;
+        rsiChart.timeScale().setVisibleLogicalRange(range);
+        syncing = false;
+      });
+      rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (syncing || !range) return;
+        syncing = true;
+        chart.timeScale().setVisibleLogicalRange(range);
+        syncing = false;
+      });
+    } else {
+      rsiChartRef.current = null;
+      rsiLineSeriesRef.current = null;
+      rsiMaSeriesRef.current = null;
+    }
+
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry && entry.contentRect.width > 0) {
-        chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
+        const w = Math.floor(entry.contentRect.width);
+        chart.applyOptions({ width: w });
+        rsiChart?.applyOptions({ width: w });
       }
     });
     resizeObserver.observe(container);
@@ -312,10 +417,14 @@ export function CandlestickSignalChart({
       ema20SeriesRef.current = null;
       ema50SeriesRef.current = null;
       ema200SeriesRef.current = null;
+      rsiLineSeriesRef.current = null;
+      rsiMaSeriesRef.current = null;
+      rsiChartRef.current = null;
       chartRef.current = null;
       chart.remove();
+      rsiChart?.remove();
     };
-  }, [height, currency, timeframe]);
+  }, [height, mainHeight, showRsiPane, currency, timeframe]);
 
   // 2. Push bar updates in-place without tearing down zoom/scroll state
   useEffect(() => {
@@ -376,14 +485,9 @@ export function CandlestickSignalChart({
     const ema50Vals = calcEmaSeries(closes, 50);
     const ema200Vals = calcEmaSeries(closes, 200);
     const rsiVals = calcRsiSeries(closes, 14);
-    const validRsi = rsiVals.filter((v): v is number => v !== null);
+    const rsiMaVals = calcRsiMaSeries(rsiVals, 14);
     const latestRsi = rsiVals[rsiVals.length - 1] ?? null;
-    const rsiMa14 =
-      validRsi.length >= 14
-        ? validRsi.slice(-14).reduce((acc, v) => acc + v, 0) / 14
-        : validRsi.length > 0
-          ? validRsi.reduce((acc, v) => acc + v, 0) / validRsi.length
-          : null;
+    const rsiMa14 = rsiMaVals[rsiMaVals.length - 1] ?? null;
 
     setLatestIndicators({
       ema10: ema10Vals[ema10Vals.length - 1] ?? null,
@@ -405,6 +509,19 @@ export function CandlestickSignalChart({
     ema20SeriesRef.current?.setData(toLineData(ema20Vals));
     ema50SeriesRef.current?.setData(toLineData(ema50Vals));
     ema200SeriesRef.current?.setData(toLineData(ema200Vals));
+
+    if (showRsiPane) {
+      rsiLineSeriesRef.current?.setData(
+        normalized
+          .map((pt, i) => (rsiVals[i] !== null ? { time: pt.time, value: rsiVals[i] as number } : null))
+          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+      );
+      rsiMaSeriesRef.current?.setData(
+        normalized
+          .map((pt, i) => (rsiMaVals[i] !== null ? { time: pt.time, value: rsiMaVals[i] as number } : null))
+          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+      );
+    }
 
     if (showMarkers) {
       const markers: SeriesMarker<Time>[] = [];
@@ -519,9 +636,10 @@ export function CandlestickSignalChart({
     const viewKey = `${symbolKey}:${timeframe}`;
     if (lastViewKeyRef.current !== viewKey) {
       chart.timeScale().fitContent();
+      rsiChartRef.current?.timeScale().fitContent();
       lastViewKeyRef.current = viewKey;
     }
-  }, [bars, symbolKey, timeframe, entryPrice, stopLoss, targetPrice, currency, showEma, showMarkers]);
+  }, [bars, symbolKey, timeframe, entryPrice, stopLoss, targetPrice, currency, showEma, showMarkers, showRsiPane]);
 
   if (bars.length === 0) {
     return (
@@ -647,9 +765,31 @@ export function CandlestickSignalChart({
         >
           Signals
         </button>
+        <button
+          type="button"
+          onClick={() => setShowRsiPane((v) => !v)}
+          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+            showRsiPane ? "bg-purple-500/20 text-purple-300" : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          RSI
+        </button>
       </div>
 
-      <div ref={containerRef} className="w-full h-full" />
+      <div ref={containerRef} style={{ height: mainHeight }} className="w-full" />
+      {showRsiPane && (
+        <div className="relative w-full border-t border-white/10 bg-[#131722]" style={{ height: 116 }}>
+          <div className="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 text-[10px] font-mono">
+            <span className="text-purple-400 font-semibold">
+              RSI(14) {latestIndicators.rsi14 !== null ? latestIndicators.rsi14.toFixed(1) : "—"}
+            </span>
+            <span className="text-amber-400">
+              RSI MA {latestIndicators.rsiMa14 !== null ? latestIndicators.rsiMa14.toFixed(1) : "—"}
+            </span>
+          </div>
+          <div ref={rsiContainerRef} style={{ height: 115 }} className="w-full" />
+        </div>
+      )}
     </div>
   );
 }

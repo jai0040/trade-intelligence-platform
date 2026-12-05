@@ -325,6 +325,10 @@ export default function TradingIntelligenceDashboardPage() {
               scannerHits={scannerHits}
               signals={signals}
               onSelectSignal={setSelectedSignal}
+              onInspectSymbol={(sym) => {
+                setSelectedSymbol(sym);
+                setActiveNav("stock-analysis");
+              }}
             />
           ) : activeNav === "opportunities" ||
             activeNav === "india-market" ||
