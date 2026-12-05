@@ -1,19 +1,41 @@
 "use client";
 
-import React, { useState } from "react";
-import { Bell, CheckCheck, Save, Settings } from "lucide-react";
+import React, { useEffect, useState } from "react";
 import {
+  Bell,
+  BellRing,
+  CheckCheck,
+  LineChart,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  clearNotifications,
+  createPriceAlert,
+  deleteNotification,
+  deletePriceAlert,
+  evaluatePriceAlerts,
+  fetchPriceAlerts,
   markAllNotificationsRead,
   markNotificationRead,
+  searchInstruments,
+  sendTestNotification,
   updateNotificationPreferences,
   updateUserPreferences,
   updateUserProfile,
+  type InstrumentSummary,
   type NotificationItem,
   type NotificationPreferences,
+  type PriceAlertItem,
   type UserPreferences,
   type UserProfile,
 } from "@/lib/api";
-import { cn, formatUtcTimestamp } from "@/lib/utils";
+import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
 interface NotificationsViewProps {
@@ -21,29 +43,165 @@ interface NotificationsViewProps {
   unreadCount: number;
   prefs: NotificationPreferences | null;
   onRefresh: () => Promise<void>;
+  onInspectSymbol?: (symbolOrCode: string) => void;
 }
+
+const CATEGORIES = ["ALL", "NEW_SIGNAL", "PRICE_ALERT", "TARGET_HIT", "STOP_HIT", "SYSTEM"] as const;
 
 export function NotificationsView({
   notifications,
   unreadCount,
   prefs,
   onRefresh,
+  onInspectSymbol,
 }: NotificationsViewProps) {
   const [pushStatus, setPushStatus] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filters
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
+
+  // Price Alerts state
+  const [alerts, setAlerts] = useState<PriceAlertItem[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [showCreateAlert, setShowCreateAlert] = useState(false);
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockMatches, setStockMatches] = useState<InstrumentSummary[]>([]);
+  const [selectedInst, setSelectedInst] = useState<InstrumentSummary | null>(null);
+  const [ruleType, setRuleType] = useState<"PRICE_ABOVE" | "PRICE_BELOW">("PRICE_ABOVE");
+  const [thresholdPrice, setThresholdPrice] = useState("");
+  const [rearm, setRearm] = useState(false);
+  const [creatingAlert, setCreatingAlert] = useState(false);
+
+  const loadAlerts = async () => {
+    setAlertsLoading(true);
+    try {
+      const list = await fetchPriceAlerts();
+      setAlerts(list);
+    } catch {
+      setAlerts([]);
+    } finally {
+      setAlertsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAlerts();
+  }, []);
 
   const handleTogglePref = async (key: keyof NotificationPreferences, value: boolean) => {
     if (!prefs) return;
-    if (key === "browser_push_enabled" && value && typeof Notification !== "undefined") {
-      const perm = await Notification.requestPermission();
-      setPushStatus(`Browser permission: ${perm}`);
+    setError(null);
+    if (key === "browser_push_enabled" && value && typeof window !== "undefined" && "Notification" in window) {
+      const perm = await window.Notification.requestPermission();
+      setPushStatus(`Browser notification permission: ${perm}`);
       if (perm !== "granted") return;
     }
-    await updateNotificationPreferences({ [key]: value });
-    await onRefresh();
+    try {
+      await updateNotificationPreferences({ [key]: value });
+      await onRefresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to update preference");
+    }
   };
+
+  const handleSearchStocks = async (q: string) => {
+    setStockQuery(q);
+    if (!q.trim()) {
+      setStockMatches([]);
+      return;
+    }
+    try {
+      const res = await searchInstruments(q.trim(), ENABLE_US_MARKET ? "ALL" : "IN");
+      setStockMatches(res.slice(0, 6));
+    } catch {
+      setStockMatches([]);
+    }
+  };
+
+  const handleCreateAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedInst) {
+      setError("Please select a stock from the dropdown.");
+      return;
+    }
+    setCreatingAlert(true);
+    setError(null);
+    setActionMessage(null);
+    try {
+      const created = await createPriceAlert({
+        instrument_id: selectedInst.canonical_code,
+        rule_type: ruleType,
+        threshold_value: thresholdPrice,
+        rearm,
+      });
+      setActionMessage(
+        `Price alert set: notify when ${created.canonical_code} goes ${
+          created.rule_type === "PRICE_ABOVE" ? "above" : "below"
+        } ${formatCurrencyPrice(created.threshold_value, created.currency)}.`
+      );
+      setShowCreateAlert(false);
+      setSelectedInst(null);
+      setStockQuery("");
+      setThresholdPrice("");
+      setRearm(false);
+      await loadAlerts();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create price alert");
+    } finally {
+      setCreatingAlert(false);
+    }
+  };
+
+  const handleEvaluateNow = async () => {
+    setEvaluating(true);
+    setError(null);
+    setActionMessage(null);
+    try {
+      const res = await evaluatePriceAlerts();
+      await Promise.all([onRefresh(), loadAlerts()]);
+      setActionMessage(
+        `Checked live prices & signals: ${res.alerts_triggered} price alert(s) triggered, ${res.signals_synced} new signal notification(s).`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to evaluate alerts");
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    setError(null);
+    setActionMessage(null);
+    try {
+      const n = await sendTestNotification();
+      if (
+        prefs?.browser_push_enabled &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        window.Notification.permission === "granted"
+      ) {
+        new window.Notification(n.title, { body: n.body });
+      }
+      setActionMessage("Test notification delivered to your inbox (and browser push if enabled).");
+      await onRefresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to send test alert");
+    }
+  };
+
+  const visibleNotifications = notifications.filter((n) => {
+    if (unreadOnly && n.is_read) return false;
+    if (categoryFilter !== "ALL" && n.category !== categoryFilter) return false;
+    return true;
+  });
 
   return (
     <div className="space-y-6">
+      {/* Header & Global Controls */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-xl font-semibold flex items-center gap-2">
@@ -51,40 +209,276 @@ export function NotificationsView({
             Notifications Center ({unreadCount} unread)
           </h1>
           <p className="text-xs text-muted-foreground">
-            Real-time in-app alerts, opt-in browser push, and email delivery controls
+            Real-time signal alerts, custom NSE stock price triggers, and opt-in browser desktop push
           </p>
         </div>
-        {unreadCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={async () => {
-              await markAllNotificationsRead();
-              await onRefresh();
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs hover:bg-muted"
+            onClick={() => void handleEvaluateNow()}
+            disabled={evaluating}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs hover:bg-muted disabled:opacity-50"
           >
-            <CheckCheck className="h-3.5 w-3.5" />
-            <span>Mark All Read</span>
+            <RefreshCw className={cn("h-3.5 w-3.5", evaluating && "animate-spin text-accent")} />
+            <span>{evaluating ? "Checking..." : "Check Alerts Now"}</span>
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => void handleSendTest()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-accent/40 bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20"
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            <span>Send Test Alert</span>
+          </button>
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={async () => {
+                await markAllNotificationsRead();
+                await onRefresh();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs hover:bg-muted"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              <span>Mark All Read</span>
+            </button>
+          )}
+          {notifications.some((n) => n.is_read) && (
+            <button
+              type="button"
+              onClick={async () => {
+                await clearNotifications(true);
+                await onRefresh();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs text-muted-foreground hover:text-red-400 hover:bg-muted"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear Read</span>
+            </button>
+          )}
+        </div>
       </div>
 
+      {actionMessage && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-300 flex items-center justify-between">
+          <span>{actionMessage}</span>
+          <button type="button" onClick={() => setActionMessage(null)} className="text-muted-foreground hover:text-foreground">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300 flex items-center justify-between">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="text-muted-foreground hover:text-foreground">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Custom NSE Stock Price Alerts */}
+      <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <BellRing className="h-4 w-4 text-accent" />
+              Custom Stock Price Alerts
+            </h2>
+            <p className="text-[11px] text-muted-foreground">
+              Get alerted when any NSE stock crosses above or drops below your target price (checked every 30s or via Check Alerts Now).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCreateAlert((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90"
+          >
+            {showCreateAlert ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            <span>{showCreateAlert ? "Cancel" : "Add Price Alert"}</span>
+          </button>
+        </div>
+
+        {showCreateAlert && (
+          <form
+            onSubmit={handleCreateAlert}
+            className="rounded-lg border border-accent/40 bg-background/70 p-4 space-y-3 text-xs"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="relative sm:col-span-2">
+                <label className="text-[11px] text-muted-foreground block mb-1">Stock Symbol / Company</label>
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    value={selectedInst ? `${selectedInst.canonical_code} (${selectedInst.company_name})` : stockQuery}
+                    onChange={(e) => {
+                      setSelectedInst(null);
+                      void handleSearchStocks(e.target.value);
+                    }}
+                    placeholder="e.g. RELIANCE, TATASTEEL, HAL..."
+                    required
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-card font-mono outline-none focus:border-accent"
+                  />
+                </div>
+                {stockMatches.length > 0 && !selectedInst && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-lg border border-border bg-card shadow-lg max-h-48 overflow-y-auto divide-y divide-border">
+                    {stockMatches.map((inst) => (
+                      <button
+                        key={inst.instrument_id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedInst(inst);
+                          setStockMatches([]);
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2"
+                      >
+                        <span className="font-mono font-semibold">{inst.canonical_code}</span>
+                        <span className="text-[11px] text-muted-foreground truncate">{inst.company_name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="text-[11px] text-muted-foreground block mb-1">Condition</label>
+                <select
+                  value={ruleType}
+                  onChange={(e) => setRuleType(e.target.value as "PRICE_ABOVE" | "PRICE_BELOW")}
+                  className="w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono"
+                >
+                  <option value="PRICE_ABOVE">Price Above &gt;=</option>
+                  <option value="PRICE_BELOW">Price Below &lt;=</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-muted-foreground block mb-1">Target Price (INR)</label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={thresholdPrice}
+                  onChange={(e) => setThresholdPrice(e.target.value)}
+                  placeholder="1350.00"
+                  className="w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="flex items-center gap-2 text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rearm}
+                  onChange={(e) => setRearm(e.target.checked)}
+                  className="accent-sky-400"
+                />
+                <span>Repeat alert (re-arm automatically after 5-min cooldown)</span>
+              </label>
+              <button
+                type="submit"
+                disabled={creatingAlert}
+                className="px-4 py-1.5 rounded-lg bg-accent text-accent-foreground font-semibold hover:opacity-90 disabled:opacity-50"
+              >
+                {creatingAlert ? "Saving..." : "Save Price Alert"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {alertsLoading ? (
+          <p className="text-xs text-muted-foreground">Loading price alerts...</p>
+        ) : alerts.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            No custom stock price alerts configured yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono tabular-nums">
+              <thead className="bg-muted/40 text-muted-foreground text-[11px]">
+                <tr>
+                  <th className="px-3 py-2">Stock</th>
+                  <th className="px-3 py-2">Condition</th>
+                  <th className="px-3 py-2 text-right">Target</th>
+                  <th className="px-3 py-2 text-right">Live LTP</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {alerts.map((al) => (
+                  <tr key={al.id} className="hover:bg-muted/30">
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-foreground">{al.canonical_code || "—"}</div>
+                      <div className="font-sans text-[10px] text-muted-foreground">{al.company_name}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-muted-foreground">
+                      {al.rule_type === "PRICE_ABOVE" ? "Crosses Above >=" : "Drops Below <="}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-sky-400 font-semibold">
+                      {formatCurrencyPrice(al.threshold_value, al.currency)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold">
+                      {al.last_price ? formatCurrencyPrice(al.last_price, al.currency) : "—"}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[10px] font-semibold",
+                          al.is_active
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : "bg-muted text-muted-foreground"
+                        )}
+                      >
+                        {al.is_active ? (al.rearm ? "ACTIVE (REPEAT)" : "WATCHING") : "TRIGGERED"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deletePriceAlert(al.id);
+                          await loadAlerts();
+                        }}
+                        className="p-1 rounded text-muted-foreground hover:text-red-400"
+                        title="Delete price alert"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Channel & Event Preferences */}
       {prefs && (
         <section className="rounded-xl border border-border bg-card p-5 space-y-3">
-          <h2 className="text-sm font-semibold">Alert Channels &amp; Event Preferences</h2>
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-sm font-semibold">Alert Channels &amp; Event Preferences</h2>
+            <span className="text-[10px] text-muted-foreground font-mono">
+              In-App WebSocket &amp; Browser Push are active • Email delivery requires SMTP env configuration
+            </span>
+          </div>
           {pushStatus && <p className="text-xs text-accent">{pushStatus}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
             {(
               [
-                ["in_app_enabled", "In-App Alerts"],
-                ["browser_push_enabled", "Browser Push (Opt-In)"],
-                ["email_enabled", "Email Notifications"],
+                ["in_app_enabled", "In-App Real-Time Alerts"],
+                ["browser_push_enabled", "Browser Desktop Push (Opt-In)"],
+                ["email_enabled", "Email Notifications (SMTP)"],
                 ["notify_new_signals", "New Risk-Passed Signals"],
                 ["notify_entry_hit", "Entry Triggered Alerts"],
                 ["notify_target_hit", "Target Reached Alerts"],
                 ["notify_stop_hit", "Stop-Loss Alerts"],
                 ["notify_signal_expiry", "Signal Expiry Notices"],
                 ["notify_market_news", "Important News & Filings"],
+                ["notify_market_reports", "Scheduled Market Reports"],
               ] as Array<[keyof NotificationPreferences, string]>
             ).map(([key, label]) => (
               <label
@@ -104,46 +498,110 @@ export function NotificationsView({
         </section>
       )}
 
-      <section className="space-y-2">
-        {notifications.length === 0 ? (
-          <div className="rounded-xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
-            No notifications yet. New signals, target hits, and important market updates will appear
-            here in real time.
+      {/* Notification Inbox Filters & List */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center flex-wrap gap-1.5 text-xs font-mono">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={cn(
+                  "px-2.5 py-1 rounded-md border transition-colors",
+                  categoryFilter === cat
+                    ? "border-accent bg-accent/15 text-accent font-semibold"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {cat.replaceAll("_", " ")}
+              </button>
+            ))}
           </div>
-        ) : (
-          notifications.map((n) => (
-            <div
-              key={n.id}
-              className={cn(
-                "rounded-xl border p-4 flex items-start justify-between gap-4",
-                n.is_read
-                  ? "border-border bg-card/60 text-muted-foreground"
-                  : "border-accent/40 bg-card"
-              )}
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-[11px] font-mono">
-                  <span className="px-2 py-0.5 rounded bg-accent/15 text-accent">{n.category}</span>
-                  <span>{formatUtcTimestamp(n.created_at_utc)}</span>
-                </div>
-                <div className="text-sm font-medium text-foreground">{n.title}</div>
-                <p className="text-xs">{n.body}</p>
-              </div>
-              {!n.is_read && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await markNotificationRead(n.id);
-                    await onRefresh();
-                  }}
-                  className="text-xs text-accent hover:underline shrink-0"
-                >
-                  Mark Read
-                </button>
-              )}
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={unreadOnly}
+              onChange={(e) => setUnreadOnly(e.target.checked)}
+              className="accent-sky-400"
+            />
+            <span>Unread Only</span>
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          {visibleNotifications.length === 0 ? (
+            <div className="rounded-xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+              {notifications.length === 0
+                ? 'No notifications yet. Click "Check Alerts Now" or "Send Test Alert" above, or set a Custom Price Alert.'
+                : "No notifications match your current filter."}
             </div>
-          ))
-        )}
+          ) : (
+            visibleNotifications.map((n) => {
+              const sym = typeof n.payload?.symbol === "string" ? n.payload.symbol : null;
+              return (
+                <div
+                  key={n.id}
+                  className={cn(
+                    "rounded-xl border p-4 flex items-start justify-between gap-4",
+                    n.is_read
+                      ? "border-border bg-card/60 text-muted-foreground"
+                      : "border-accent/40 bg-card"
+                  )}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 text-[11px] font-mono flex-wrap">
+                      {!n.is_read && <span className="h-2 w-2 rounded-full bg-accent" />}
+                      <span className="px-2 py-0.5 rounded bg-accent/15 text-accent font-semibold">
+                        {n.category}
+                      </span>
+                      <span>{formatUtcTimestamp(n.created_at_utc)}</span>
+                    </div>
+                    <div className="text-sm font-medium text-foreground">{n.title}</div>
+                    <p className="text-xs">{n.body}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {sym && onInspectSymbol && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectSymbol(sym)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-background text-[11px] font-mono text-muted-foreground hover:text-foreground"
+                        title="Open stock chart & news"
+                      >
+                        <LineChart className="h-3 w-3 text-accent" />
+                        <span>Chart</span>
+                      </button>
+                    )}
+                    {!n.is_read && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await markNotificationRead(n.id);
+                          await onRefresh();
+                        }}
+                        className="text-xs text-accent hover:underline"
+                      >
+                        Mark Read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteNotification(n.id);
+                        await onRefresh();
+                      }}
+                      className="p-1 rounded text-muted-foreground hover:text-red-400"
+                      title="Delete notification"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </section>
     </div>
   );
@@ -255,7 +713,7 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
           className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:opacity-90"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>Save Settings</span>
+          <span>Save Preferences</span>
         </button>
       </form>
     </div>

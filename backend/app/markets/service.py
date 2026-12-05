@@ -370,6 +370,57 @@ def resolve_or_provision_sql_instrument(
     return sql_inst
 
 
+def fetch_live_quotes_for_sql_instruments(
+    providers: dict[MarketCode, MarketDataProvider] | None,
+    sql_instruments: dict[uuid.UUID, DbInstrument],
+) -> dict[uuid.UUID, tuple[Decimal, Decimal]]:
+    """Fetch live (last_price, change_pct) keyed by SQL Instrument.id using provider universe or catalog."""
+    if not providers or not sql_instruments:
+        return {}
+
+    universe_by_canonical: dict[MarketCode, dict[str, Instrument]] = {}
+    by_mkt: dict[MarketCode, list[tuple[uuid.UUID, Instrument]]] = {}
+    for sql_id, row in sql_instruments.items():
+        mkt = MarketCode.IN if row.currency == "INR" else MarketCode.US
+        prov = providers.get(mkt)
+        if prov is None:
+            continue
+
+        if mkt not in universe_by_canonical:
+            try:
+                universe_by_canonical[mkt] = {
+                    inst.canonical_code.upper(): inst for inst in prov.get_universe(mkt)
+                }
+            except ProviderUnavailableError:
+                universe_by_canonical[mkt] = {}
+
+        domain_inst = universe_by_canonical[mkt].get(row.canonical_code.upper())
+        if domain_inst is None:
+            resolve_fn = getattr(prov, "resolve_instrument", None)
+            if callable(resolve_fn):
+                domain_inst = resolve_fn(row.canonical_code)
+        if domain_inst is not None:
+            by_mkt.setdefault(mkt, []).append((sql_id, domain_inst))
+
+    out: dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
+    for mkt, pairs in by_mkt.items():
+        prov = providers.get(mkt)
+        if prov is None:
+            continue
+        try:
+            snaps = prov.get_quotes([d for _, d in pairs])
+            for sql_id, d in pairs:
+                snap = snaps.get(d.instrument_id)
+                if snap is not None and snap.last_price > Decimal("0"):
+                    out[sql_id] = (
+                        snap.last_price,
+                        snap.change_pct.quantize(Decimal("0.01")),
+                    )
+        except (ProviderUnavailableError, Exception):
+            continue
+    return out
+
+
 def fetch_instrument_bars(
     instrument_id: str,
     *,

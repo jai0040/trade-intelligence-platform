@@ -113,21 +113,48 @@ class WebSocketManager:
             if allowed_ids is not None and conn.session_id not in allowed_ids:
                 continue
             coro = self._evict_connection(conn, envelope, close_code)
-            if conn.loop is not None and conn.loop.is_running():
-                try:
-                    current_loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    current_loop = None
-                if current_loop is conn.loop:
-                    conn.loop.create_task(coro)
-                else:
-                    future = asyncio.run_coroutine_threadsafe(coro, conn.loop)
-                    try:
-                        future.result(timeout=2.0)
-                    except Exception:
-                        logger.debug("WebSocket eviction future timed out or closed", exc_info=True)
+            self._schedule_coro(conn, coro)
+
+    def _schedule_coro(self, conn: ManagedConnection, coro: Any) -> None:
+        if conn.loop is not None and conn.loop.is_running():
+            try:
+                current_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                current_loop = None
+            if current_loop is conn.loop:
+                conn.loop.create_task(coro)
             else:
+                future = asyncio.run_coroutine_threadsafe(coro, conn.loop)
                 try:
-                    asyncio.run(coro)
+                    future.result(timeout=2.0)
                 except Exception:
-                    self.unregister(conn)
+                    logger.debug("WebSocket send future timed out or closed", exc_info=True)
+        else:
+            try:
+                asyncio.run(coro)
+            except Exception:
+                self.unregister(conn)
+
+    async def _send_json_safe(self, conn: ManagedConnection, envelope: dict[str, Any]) -> None:
+        try:
+            await conn.websocket.send_json(envelope)
+        except Exception:
+            self.unregister(conn)
+
+    def push_user_event(self, user_id: uuid.UUID | str, envelope: dict[str, Any]) -> int:
+        """Thread-safe delivery of a real-time JSON frame to a user's active WebSockets."""
+        targets = self.active_connections_for_user(user_id)
+        for conn in targets:
+            self._schedule_coro(conn, self._send_json_safe(conn, envelope))
+        return len(targets)
+
+    def broadcast_event(self, envelope: dict[str, Any], *, market_code: str | None = None) -> int:
+        """Broadcast an event to all connected sessions (optionally filtered by entitled market)."""
+        sent = 0
+        for uid in list(self._by_user.keys()):
+            for conn in self.active_connections_for_user(uid):
+                if market_code and market_code.upper() not in conn.entitled_markets:
+                    continue
+                self._schedule_coro(conn, self._send_json_safe(conn, envelope))
+                sent += 1
+        return sent

@@ -87,6 +87,7 @@ export default function TradingIntelligenceDashboardPage() {
   const [userPrefs, setUserPrefs] = useState<UserPreferences | null>(null);
   const [selectedSignal, setSelectedSignal] = useState<TradingSignalItem | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string | undefined>(undefined);
+  const [liveToast, setLiveToast] = useState<{ title: string; body: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
@@ -177,6 +178,24 @@ export default function TradingIntelligenceDashboardPage() {
   const streamState = useRealtimeStream({
     enabled: Boolean(user),
     onEvent: (env) => {
+      if (env.type === "notification.created") {
+        const p = env.payload ?? {};
+        const title = String(p.title ?? "New Alert");
+        const body = String(p.body ?? "");
+        setLiveToast({ title, body });
+        if (
+          notifPrefs?.browser_push_enabled &&
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          window.Notification.permission === "granted"
+        ) {
+          try {
+            new window.Notification(title, { body });
+          } catch {
+            // Ignore browser push errors
+          }
+        }
+      }
       if (
         env.type === "signal.created" ||
         env.type === "signal.updated" ||
@@ -190,6 +209,19 @@ export default function TradingIntelligenceDashboardPage() {
       void loadDashboardData();
     },
   });
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(() => {
+      void fetchNotifications()
+        .then((res) => {
+          setNotifications(res.items);
+          setUnreadCount(res.unread_count);
+        })
+        .catch(() => {});
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [user]);
 
   const handleLogout = async () => {
     try {
@@ -337,6 +369,10 @@ export default function TradingIntelligenceDashboardPage() {
               unreadCount={unreadCount}
               prefs={notifPrefs}
               onRefresh={loadDashboardData}
+              onInspectSymbol={(sym) => {
+                setSelectedSymbol(sym);
+                setActiveNav("stock-analysis");
+              }}
             />
           ) : activeNav === "settings" ? (
             <AccountSettingsView
@@ -358,6 +394,32 @@ export default function TradingIntelligenceDashboardPage() {
 
       {selectedSignal && (
         <SignalDetailPanel signal={selectedSignal} onClose={() => setSelectedSignal(null)} />
+      )}
+
+      {liveToast && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-accent/50 bg-card/95 backdrop-blur-md p-4 shadow-2xl space-y-1 animate-in fade-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-accent">{liveToast.title}</span>
+            <button
+              type="button"
+              onClick={() => setLiveToast(null)}
+              className="text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
+          <p className="text-xs text-muted-foreground">{liveToast.body}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLiveToast(null);
+              setActiveNav("notifications");
+            }}
+            className="text-[11px] font-medium text-accent hover:underline"
+          >
+            Open Notifications Center →
+          </button>
+        </div>
       )}
     </AppShell>
   );

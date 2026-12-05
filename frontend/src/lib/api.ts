@@ -596,14 +596,62 @@ export const addWatchlistItem = (
 export const removeWatchlistItem = (watchlistId: string, itemId: string) =>
   apiFetch<void>(`/api/v1/watchlists/${watchlistId}/items/${itemId}`, { method: "DELETE" });
 
-export const fetchNotifications = () =>
-  apiFetch<{ unread_count: number; total: number; items: NotificationItem[] }>(
-    "/api/v1/notifications"
+export interface PriceAlertItem {
+  id: string;
+  instrument_id: string | null;
+  symbol: string | null;
+  canonical_code: string | null;
+  company_name: string | null;
+  currency: "INR" | "USD";
+  rule_type: "PRICE_ABOVE" | "PRICE_BELOW";
+  threshold_value: string;
+  last_price: string | null;
+  rearm: boolean;
+  is_active: boolean;
+  last_triggered_at_utc: string | null;
+  created_at: string;
+}
+
+export const fetchNotifications = (params?: { unread_only?: boolean; category?: string }) => {
+  const sp = new URLSearchParams();
+  if (params?.unread_only) sp.set("unread_only", "true");
+  if (params?.category && params.category !== "ALL") sp.set("category", params.category);
+  const query = sp.toString() ? `?${sp.toString()}` : "";
+  return apiFetch<{ unread_count: number; total: number; items: NotificationItem[] }>(
+    `/api/v1/notifications${query}`
   );
+};
 export const markNotificationRead = (notificationId: string) =>
   apiFetch<NotificationItem>(`/api/v1/notifications/${notificationId}/read`, { method: "POST" });
 export const markAllNotificationsRead = () =>
   apiFetch<{ marked_read: number }>("/api/v1/notifications/read-all", { method: "POST" });
+export const deleteNotification = (notificationId: string) =>
+  apiFetch<void>(`/api/v1/notifications/${notificationId}`, { method: "DELETE" });
+export const clearNotifications = (readOnly = true) =>
+  apiFetch<{ deleted: number }>(`/api/v1/notifications?read_only=${readOnly ? "true" : "false"}`, {
+    method: "DELETE",
+  });
+export const sendTestNotification = () =>
+  apiFetch<NotificationItem>("/api/v1/notifications/test", { method: "POST" });
+export const fetchPriceAlerts = () =>
+  apiFetch<PriceAlertItem[]>("/api/v1/notifications/alerts");
+export const createPriceAlert = (payload: {
+  instrument_id: string;
+  rule_type: "PRICE_ABOVE" | "PRICE_BELOW";
+  threshold_value: string;
+  rearm?: boolean;
+}) =>
+  apiFetch<PriceAlertItem>("/api/v1/notifications/alerts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const deletePriceAlert = (alertId: string) =>
+  apiFetch<void>(`/api/v1/notifications/alerts/${alertId}`, { method: "DELETE" });
+export const evaluatePriceAlerts = () =>
+  apiFetch<{ alerts_triggered: number; signals_synced: number }>(
+    "/api/v1/notifications/alerts/evaluate",
+    { method: "POST" }
+  );
 export const fetchNotificationPreferences = () =>
   apiFetch<NotificationPreferences>("/api/v1/notifications/preferences");
 export const updateNotificationPreferences = (patch: Partial<NotificationPreferences>) =>

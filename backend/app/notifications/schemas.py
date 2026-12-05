@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -55,3 +56,31 @@ class NotificationPreferencesUpdateRequest(BaseModel):
     notify_market_reports: bool | None = None
     market_filter: Literal["ALL", "IN", "US"] | None = None
     quiet_hours_json: dict[str, Any] | None = Field(default=None)
+
+
+class PriceAlertCreateRequest(BaseModel):
+    instrument_id: str = Field(..., min_length=1, max_length=100)
+    rule_type: Literal["PRICE_ABOVE", "PRICE_BELOW"]
+    threshold_value: Decimal = Field(..., gt=0)
+    rearm: bool = False
+
+
+class PriceAlertResponse(BaseModel):
+    id: uuid.UUID
+    instrument_id: uuid.UUID | None
+    symbol: str | None = None
+    canonical_code: str | None = None
+    company_name: str | None = None
+    currency: str = "INR"
+    rule_type: str
+    threshold_value: Decimal | None
+    last_price: Decimal | None = None
+    rearm: bool
+    is_active: bool
+    last_triggered_at_utc: datetime | None = None
+    created_at: datetime
+
+
+class AlertEvaluateResponse(BaseModel):
+    alerts_triggered: int
+    signals_synced: int

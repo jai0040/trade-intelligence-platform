@@ -21,7 +21,10 @@ from app.authentication.schemas import UserProfileResponse
 from app.core.audit import record_audit_event
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
-from app.markets.service import resolve_or_provision_sql_instrument
+from app.markets.service import (
+    fetch_live_quotes_for_sql_instruments,
+    resolve_or_provision_sql_instrument,
+)
 from app.users.schemas import (
     ProfileUpdateRequest,
     UserPreferencesResponse,
@@ -34,13 +37,6 @@ from app.users.schemas import (
 )
 from database.models.markets import Instrument
 from database.models.workspace import UserPreference, Watchlist, WatchlistItem
-from domain.errors import ProviderUnavailableError
-from domain.models import (
-    AssetType,
-    ExchangeCode,
-    Instrument as DomainInstrument,
-    MarketCode,
-)
 
 router = APIRouter(tags=["user-workspace"])
 
@@ -48,66 +44,10 @@ router = APIRouter(tags=["user-workspace"])
 def _fetch_watchlist_quotes(
     request: Request | None, sql_instruments: dict[uuid.UUID, Instrument]
 ) -> dict[uuid.UUID, tuple[Decimal, Decimal]]:
-    """Best-effort live LTP & % change lookup keyed by SQL Instrument.id."""
     if request is None or not sql_instruments:
         return {}
     providers = getattr(request.app.state, "market_providers", None)
-    if not providers:
-        return {}
-
-    quotes_by_sql_id: dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
-    by_mkt: dict[MarketCode, list[tuple[uuid.UUID, DomainInstrument]]] = {}
-    for sql_id, row in sql_instruments.items():
-        try:
-            mkt = MarketCode.IN if row.currency == "INR" else MarketCode.US
-            ex = ExchangeCode.NSE if row.canonical_code.startswith("NSE:") else (
-                ExchangeCode.BSE if row.canonical_code.startswith("BSE:") else (
-                    ExchangeCode.NASDAQ if mkt == MarketCode.US else ExchangeCode.NSE
-                )
-            )
-            provider = providers.get(mkt)
-            if provider is None:
-                continue
-            domain_inst: DomainInstrument | None = None
-            resolve_fn = getattr(provider, "resolve_instrument", None)
-            if callable(resolve_fn):
-                domain_inst = resolve_fn(row.canonical_code)
-            if domain_inst is None:
-                domain_inst = DomainInstrument(
-                    instrument_id=f"{mkt.value.lower()}_{row.symbol.lower()}",
-                    market_code=mkt,
-                    exchange_code=ex,
-                    symbol=row.symbol,
-                    canonical_code=row.canonical_code,
-                    company_name=row.company_name,
-                    asset_type=row.asset_type or AssetType.EQUITY.value,
-                    currency=row.currency,
-                    tick_size=row.tick_size,
-                    lot_size=row.lot_size,
-                    provider_symbols=dict(row.provider_symbols or {}),
-                )
-            by_mkt.setdefault(mkt, []).append((sql_id, domain_inst))
-        except Exception:
-            continue
-
-    for mkt, pairs in by_mkt.items():
-        provider = providers.get(mkt)
-        if provider is None:
-            continue
-        try:
-            snaps = provider.get_quotes([d for _, d in pairs])
-            for sql_id, d in pairs:
-                snap = snaps.get(d.instrument_id)
-                if snap is not None and snap.last_price > Decimal("0"):
-                    quotes_by_sql_id[sql_id] = (
-                        snap.last_price,
-                        snap.change_pct.quantize(Decimal("0.01")),
-                    )
-        except ProviderUnavailableError:
-            continue
-        except Exception:
-            continue
-    return quotes_by_sql_id
+    return fetch_live_quotes_for_sql_instruments(providers, sql_instruments)
 
 
 def _serialize_watchlist(

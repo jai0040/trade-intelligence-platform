@@ -38,6 +38,7 @@ from app.core.audit import record_audit_event
 from app.core.config import get_settings
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
+from app.notifications.service import notify_all_active_users_of_signals
 from app.realtime.ws_manager import WebSocketManager
 from app.signals.schemas import (
     KillSwitchResponse,
@@ -628,6 +629,7 @@ def admin_trigger_workflow(
     _auth: AuthContext = Depends(ADMIN_ONLY),
     db: DbSession = Depends(get_db),
     redis_client: Any | None = Depends(get_redis),
+    ws_manager: WebSocketManager | None = Depends(get_ws_manager),
 ) -> dict[str, Any]:
     """Manually trigger an India or US market DAG workflow (honors Kill Switch)."""
     hub: SignalsEngineHub = request.app.state.signals_hub
@@ -642,4 +644,10 @@ def admin_trigger_workflow(
         kill_switch_active=kill_active,
         force_duplicate=True,
     )
+    if report.status == "SUCCEEDED" and report.published_signals:
+        notify_all_active_users_of_signals(
+            db,
+            signals=report.published_signals,
+            ws_manager=ws_manager,
+        )
     return report.summary()
