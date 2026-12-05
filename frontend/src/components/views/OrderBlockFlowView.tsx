@@ -261,8 +261,8 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
   const bullItems = useMemo(() => filteredItems.filter((i) => i.bias === "BULL"), [filteredItems]);
   const bearItems = useMemo(() => filteredItems.filter((i) => i.bias === "BEAR"), [filteredItems]);
-  const topBull = useMemo(() => bullItems.slice(0, 3), [bullItems]);
-  const topBear = useMemo(() => bearItems.slice(0, 3), [bearItems]);
+  const topBull = useMemo(() => bullItems.slice(0, 4), [bullItems]);
+  const topBear = useMemo(() => bearItems.slice(0, 4), [bearItems]);
 
   const activeHoverItem = useMemo(
     () => filteredItems.find((i) => i.instrument_id === hoveredId) ?? null,

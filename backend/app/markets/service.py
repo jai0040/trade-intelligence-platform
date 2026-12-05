@@ -1184,8 +1184,8 @@ def fetch_market_order_blocks(
             "sentiment_label": sentiment,
         },
         "sectors": sectors,
-        "top_bull": bull_items[:3],
-        "top_bear": bear_items[:3],
+        "top_bull": bull_items[:4],
+        "top_bear": bear_items[:4],
         "items": evaluated,
     }
 
