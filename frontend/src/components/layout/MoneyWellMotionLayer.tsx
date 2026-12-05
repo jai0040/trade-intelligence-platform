@@ -48,7 +48,9 @@ export function MoneyWellMotionLayer() {
 
     const onPointerMove = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
-      const card = target?.closest?.("section.rounded-xl, .mw-spotlight-target") as HTMLElement | null;
+      const card = target?.closest?.(
+        ".rounded-xl.border, .rounded-2xl.border, section.rounded-xl, .mw-spotlight-target"
+      ) as HTMLElement | null;
       if (card) {
         const rect = card.getBoundingClientRect();
         card.classList.add("mw-spotlight-card");
@@ -115,7 +117,7 @@ export function MoneyWellMotionLayer() {
         if (x === 0) ctx.moveTo(x, wy);
         else ctx.lineTo(x, wy);
       }
-      ctx.strokeStyle = isDark ? "rgba(245, 196, 81, 0.13)" : "rgba(184, 134, 11, 0.10)";
+      ctx.strokeStyle = isDark ? "rgba(245, 196, 81, 0.19)" : "rgba(184, 134, 11, 0.12)";
       ctx.lineWidth = 1.4;
       ctx.stroke();
 
@@ -126,7 +128,7 @@ export function MoneyWellMotionLayer() {
         if (x === 0) ctx.moveTo(x, wy);
         else ctx.lineTo(x, wy);
       }
-      ctx.strokeStyle = isDark ? "rgba(16, 185, 129, 0.09)" : "rgba(5, 150, 105, 0.07)";
+      ctx.strokeStyle = isDark ? "rgba(16, 185, 129, 0.13)" : "rgba(5, 150, 105, 0.08)";
       ctx.lineWidth = 1.1;
       ctx.stroke();
 
@@ -143,11 +145,11 @@ export function MoneyWellMotionLayer() {
         if (p.isCandle) {
           const col = p.up
             ? isDark
-              ? "rgba(16, 185, 129, 0.15)"
-              : "rgba(5, 150, 105, 0.10)"
+              ? "rgba(16, 185, 129, 0.21)"
+              : "rgba(5, 150, 105, 0.12)"
             : isDark
-              ? "rgba(239, 68, 68, 0.14)"
-              : "rgba(200, 30, 30, 0.10)";
+              ? "rgba(239, 68, 68, 0.19)"
+              : "rgba(200, 30, 30, 0.11)";
           ctx.strokeStyle = col;
           ctx.fillStyle = col;
           ctx.beginPath();
@@ -158,7 +160,7 @@ export function MoneyWellMotionLayer() {
         } else {
           ctx.beginPath();
           ctx.arc(px, py, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = isDark ? "rgba(245, 196, 81, 0.25)" : "rgba(184, 134, 11, 0.18)";
+          ctx.fillStyle = isDark ? "rgba(245, 196, 81, 0.34)" : "rgba(184, 134, 11, 0.22)";
           ctx.fill();
         }
       });
@@ -180,9 +182,9 @@ export function MoneyWellMotionLayer() {
       className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
     >
       <div className="mw-ambient-grid absolute inset-0" />
-      <div className="mw-ambient-orb absolute -top-24 -left-24 w-96 h-96 rounded-full blur-3xl bg-amber-500/15 dark:bg-amber-400/12" />
+      <div className="mw-ambient-orb absolute -top-24 -left-24 w-96 h-96 rounded-full blur-3xl bg-amber-500/20 dark:bg-amber-400/16" />
       <div
-        className="mw-ambient-orb absolute bottom-0 right-0 w-[26rem] h-[26rem] rounded-full blur-3xl bg-red-600/10 dark:bg-red-500/10"
+        className="mw-ambient-orb absolute bottom-0 right-0 w-[26rem] h-[26rem] rounded-full blur-3xl bg-red-600/12 dark:bg-red-500/12"
         style={{ animationDelay: "-7s" }}
       />
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />

@@ -143,8 +143,8 @@
 
 .mw-ambient-grid {
   background-image:
-    linear-gradient(to right, rgba(212, 175, 55, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(212, 175, 55, 0.05) 1px, transparent 1px);
+    linear-gradient(to right, rgba(212, 175, 55, 0.075) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 175, 55, 0.075) 1px, transparent 1px);
   background-size: 46px 46px;
 }
 
@@ -210,10 +210,35 @@
   animation: mw-coin-breathe 2.6s ease-in-out infinite;
 }
 
-.mw-spotlight-card {
+.mw-spotlight-card,
+.rounded-xl.border.bg-card,
+.rounded-2xl.border.bg-card {
   background-image: radial-gradient(
-    220px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(212, 175, 55, 0.12),
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(212, 175, 55, 0.11),
     transparent 72%
   );
+  transition: border-color 200ms ease, box-shadow 220ms ease;
+}
+
+.rounded-xl.border.bg-card:hover,
+.rounded-2xl.border.bg-card:hover {
+  border-color: rgba(212, 175, 55, 0.34);
+  box-shadow: 0 0 26px -10px rgba(212, 175, 55, 0.26);
+}
+
+/* Frosted glass translucent surface so MoneyWell living canvas & spotlight shine through */
+.dark .bg-card {
+  background-color: hsl(var(--card) / 0.78);
+  backdrop-filter: blur(12px);
+}
+
+:root:not(.dark) .bg-card {
+  background-color: hsl(var(--card) / 0.88);
+  backdrop-filter: blur(10px);
+}
+
+.dark .mw-modal-enter.bg-card {
+  background-color: hsl(var(--card) / 0.96);
+  backdrop-filter: blur(18px);
 }

@@ -191,11 +191,20 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex relative">
+    <div className="min-h-screen text-foreground flex flex-col relative">
       <MoneyWellMotionLayer />
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/85 backdrop-blur-md relative z-10">
+      <div className="relative z-30">
+        <MarketMarqueeBar
+          indices={indices}
+          scannerHits={scannerHits}
+          onInspectSymbol={onInspectSymbol}
+        />
+      </div>
+
+      <div className="flex flex-1 min-h-0 relative z-10">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/80 backdrop-blur-md relative z-10">
         <div className="h-16 px-4 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -332,12 +341,6 @@ export function AppShell({
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
-        <MarketMarqueeBar
-          indices={indices}
-          scannerHits={scannerHits}
-          onInspectSymbol={onInspectSymbol}
-        />
-
         {killSwitchEnabled && (
           <div
             role="alert"
@@ -352,7 +355,7 @@ export function AppShell({
         )}
 
         {/* Top Bar */}
-        <header className="h-16 border-b border-border bg-card/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-14 border-b border-border bg-card/75 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -491,6 +494,7 @@ export function AppShell({
         <main key={activeNav} className="mw-page-enter flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
           {children}
         </main>
+      </div>
       </div>
 
       {user && (

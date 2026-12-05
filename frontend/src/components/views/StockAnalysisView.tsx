@@ -299,13 +299,13 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
       </div>
 
       {selected && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Top Stock Identity, Live Price & 52W Range Card */}
-          <section className="rounded-xl border border-border bg-card p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+          <section className="rounded-xl border border-border bg-card p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h2 className="text-lg font-bold font-mono">{selected.canonical_code}</h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-bold font-mono">{selected.canonical_code}</h2>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
                     {selected.exchange_code} • AngelOne + Market Data
                   </span>
@@ -324,15 +324,15 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                     </span>
                   )}
                 </div>
-                <p className="text-sm font-medium text-foreground mt-1">{displayName}</p>
+                <p className="text-xs font-medium text-foreground mt-0.5">{displayName}</p>
                 {dossier?.overview_summary && (
-                  <p className="text-xs text-muted-foreground mt-0.5">{dossier.overview_summary}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">{dossier.overview_summary}</p>
                 )}
               </div>
 
               {activeQuote && (
                 <div className="text-right font-mono tabular-nums">
-                  <div className="text-2xl font-bold">
+                  <div className="text-xl font-bold">
                     {formatCurrencyPrice(activeQuote.last_price, selected.currency)}
                   </div>
                   <div

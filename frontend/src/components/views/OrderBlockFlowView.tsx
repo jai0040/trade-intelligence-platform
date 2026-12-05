@@ -618,7 +618,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
                   {/* Bullish Stock Flow Cards */}
-                  <div className="lg:col-span-7">
+                  <div className="lg:col-span-6">
                     {bullItems.length === 0 ? (
                       <p className="text-xs text-muted-foreground py-6 text-center">No bullish stocks match filter.</p>
                     ) : (
@@ -682,66 +682,64 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                   </div>
 
                   {/* Top High-Conviction BUY Setups */}
-                  <div className="lg:col-span-5 space-y-2.5">
+                  <div className="lg:col-span-6 space-y-2.5">
                     <div className="text-[11px] font-mono font-bold uppercase text-emerald-700 dark:text-emerald-400">
                       Top High-Conviction BUY ({topBull.length})
                     </div>
-                    {topBull.map((item) => (
-                      <div
-                        key={`spot-bull-${item.instrument_id}`}
-                        onMouseEnter={() => setHoveredId(item.instrument_id)}
-                        onMouseLeave={() => setHoveredId(null)}
-                        onClick={() => setSelectedItem(item)}
-                        className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-3 cursor-pointer transition-all space-y-2 font-mono bg-background/60"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
-                              <ArrowUpRight className="h-3 w-3" />
-                              BUY
-                            </span>
-                            <div>
-                              <div className="text-xs font-bold">{item.canonical_code}</div>
-                              <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {topBull.map((item) => (
+                        <div
+                          key={`spot-bull-${item.instrument_id}`}
+                          onMouseEnter={() => setHoveredId(item.instrument_id)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          onClick={() => setSelectedItem(item)}
+                          className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/75 backdrop-blur-sm"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-0.5 bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 shrink-0">
+                                <ArrowUpRight className="h-3 w-3" />
+                                BUY
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate">{item.symbol}</div>
+                                <div className="text-[10px] text-muted-foreground font-sans truncate">{item.buildup_type}</div>
+                              </div>
+                            </div>
+                            <div className="text-right tabular-nums shrink-0">
+                              <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                              <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                +{item.change_pct}%
+                              </div>
                             </div>
                           </div>
-                          <div className="text-right tabular-nums">
-                            <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                            <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              +{item.change_pct}%
+
+                          <MiniOrderBlockSparkline
+                            points={item.sparkline}
+                            isBull={true}
+                            obLow={Number(item.ob_zone_low)}
+                            obHigh={Number(item.ob_zone_high)}
+                            r1={Number(item.r1)}
+                            s1={Number(item.s1)}
+                          />
+
+                          <div className="grid grid-cols-2 gap-1 text-[10px] tabular-nums">
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
+                              <span className="text-muted-foreground">SL</span>
+                              <span className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</span>
+                            </div>
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
+                              <span className="text-muted-foreground">TGT</span>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</span>
+                            </div>
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1 col-span-2">
+                              <span className="text-muted-foreground">OB • <strong className="text-accent">{item.rr_ratio}R</strong></span>
+                              <span className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</span>
                             </div>
                           </div>
                         </div>
-
-                        <MiniOrderBlockSparkline
-                          points={item.sparkline}
-                          isBull={true}
-                          obLow={Number(item.ob_zone_low)}
-                          obHigh={Number(item.ob_zone_high)}
-                          r1={Number(item.r1)}
-                          s1={Number(item.s1)}
-                        />
-
-                        <div className="grid grid-cols-5 gap-1 text-[10px] tabular-nums">
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">SL (S1)</div>
-                            <div className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5 col-span-2">
-                            <div className="text-muted-foreground">DEMAND OB</div>
-                            <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">TGT (R1)</div>
-                            <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">R:R</div>
-                            <div className="font-bold text-accent">{item.rr_ratio}R</div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -762,7 +760,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
                   {/* Bearish Stock Flow Cards */}
-                  <div className="lg:col-span-7">
+                  <div className="lg:col-span-6">
                     {bearItems.length === 0 ? (
                       <p className="text-xs text-muted-foreground py-6 text-center">No bearish stocks match filter.</p>
                     ) : (
@@ -826,66 +824,64 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                   </div>
 
                   {/* Top High-Conviction SELL Setups */}
-                  <div className="lg:col-span-5 space-y-2.5">
+                  <div className="lg:col-span-6 space-y-2.5">
                     <div className="text-[11px] font-mono font-bold uppercase text-red-600 dark:text-red-400">
                       Top High-Conviction SELL ({topBear.length})
                     </div>
-                    {topBear.map((item) => (
-                      <div
-                        key={`spot-bear-${item.instrument_id}`}
-                        onMouseEnter={() => setHoveredId(item.instrument_id)}
-                        onMouseLeave={() => setHoveredId(null)}
-                        onClick={() => setSelectedItem(item)}
-                        className="rounded-xl border border-red-500/35 hover:border-red-500 p-3 cursor-pointer transition-all space-y-2 font-mono bg-background/60"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 bg-red-500/20 text-red-600 dark:text-red-400">
-                              <ArrowDownRight className="h-3 w-3" />
-                              SELL
-                            </span>
-                            <div>
-                              <div className="text-xs font-bold">{item.canonical_code}</div>
-                              <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {topBear.map((item) => (
+                        <div
+                          key={`spot-bear-${item.instrument_id}`}
+                          onMouseEnter={() => setHoveredId(item.instrument_id)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          onClick={() => setSelectedItem(item)}
+                          className="rounded-xl border border-red-500/35 hover:border-red-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/75 backdrop-blur-sm"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-0.5 bg-red-500/20 text-red-600 dark:text-red-400 shrink-0">
+                                <ArrowDownRight className="h-3 w-3" />
+                                SELL
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate">{item.symbol}</div>
+                                <div className="text-[10px] text-muted-foreground font-sans truncate">{item.buildup_type}</div>
+                              </div>
+                            </div>
+                            <div className="text-right tabular-nums shrink-0">
+                              <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                              <div className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                                {item.change_pct}%
+                              </div>
                             </div>
                           </div>
-                          <div className="text-right tabular-nums">
-                            <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                            <div className="text-[10px] font-semibold text-red-600 dark:text-red-400">
-                              {item.change_pct}%
+
+                          <MiniOrderBlockSparkline
+                            points={item.sparkline}
+                            isBull={false}
+                            obLow={Number(item.ob_zone_low)}
+                            obHigh={Number(item.ob_zone_high)}
+                            r1={Number(item.r1)}
+                            s1={Number(item.s1)}
+                          />
+
+                          <div className="grid grid-cols-2 gap-1 text-[10px] tabular-nums">
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
+                              <span className="text-muted-foreground">TGT</span>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.s1}</span>
+                            </div>
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
+                              <span className="text-muted-foreground">SL</span>
+                              <span className="font-bold text-red-600 dark:text-red-400">₹{item.r1}</span>
+                            </div>
+                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1 col-span-2">
+                              <span className="text-muted-foreground">OB • <strong className="text-accent">{item.rr_ratio}R</strong></span>
+                              <span className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</span>
                             </div>
                           </div>
                         </div>
-
-                        <MiniOrderBlockSparkline
-                          points={item.sparkline}
-                          isBull={false}
-                          obLow={Number(item.ob_zone_low)}
-                          obHigh={Number(item.ob_zone_high)}
-                          r1={Number(item.r1)}
-                          s1={Number(item.s1)}
-                        />
-
-                        <div className="grid grid-cols-5 gap-1 text-[10px] tabular-nums">
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">TGT (S1)</div>
-                            <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.s1}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5 col-span-2">
-                            <div className="text-muted-foreground">SUPPLY OB</div>
-                            <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">SL (R1)</div>
-                            <div className="font-bold text-red-600 dark:text-red-400">₹{item.r1}</div>
-                          </div>
-                          <div className="rounded bg-muted/50 p-1.5">
-                            <div className="text-muted-foreground">R:R</div>
-                            <div className="font-bold text-accent">{item.rr_ratio}R</div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
