@@ -182,10 +182,22 @@ export function MoneyWellMotionLayer() {
       className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
     >
       <div className="mw-ambient-grid absolute inset-0" />
-      <div className="mw-ambient-orb absolute -top-24 -left-24 w-96 h-96 rounded-full blur-3xl bg-amber-500/20 dark:bg-amber-400/16" />
       <div
-        className="mw-ambient-orb absolute bottom-0 right-0 w-[26rem] h-[26rem] rounded-full blur-3xl bg-red-600/12 dark:bg-red-500/12"
-        style={{ animationDelay: "-7s" }}
+        className="mw-ambient-orb absolute -top-24 -left-24 w-[26rem] h-[26rem] rounded-full blur-2xl"
+        style={{
+          background: isDark
+            ? "radial-gradient(circle, rgba(245, 196, 81, 0.24) 0%, rgba(212, 175, 55, 0.10) 50%, transparent 75%)"
+            : "radial-gradient(circle, rgba(212, 175, 55, 0.22) 0%, rgba(184, 134, 11, 0.08) 50%, transparent 75%)",
+        }}
+      />
+      <div
+        className="mw-ambient-orb absolute bottom-2 right-4 w-[28rem] h-[28rem] rounded-full blur-2xl"
+        style={{
+          animationDelay: "-7s",
+          background: isDark
+            ? "radial-gradient(circle, rgba(200, 30, 30, 0.28) 0%, rgba(185, 28, 28, 0.12) 48%, transparent 74%)"
+            : "radial-gradient(circle, rgba(200, 30, 30, 0.14) 0%, rgba(185, 28, 28, 0.06) 48%, transparent 74%)",
+        }}
       />
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
     </div>
