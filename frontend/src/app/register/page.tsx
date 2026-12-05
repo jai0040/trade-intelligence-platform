@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, UserPlus } from "lucide-react";
 import { ApiRequestError, registerAccount } from "@/lib/api";
+import { MoneyWellMotionLayer } from "@/components/layout/MoneyWellMotionLayer";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -41,8 +42,9 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-background px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-xl space-y-6">
+    <main className="min-h-screen flex items-center justify-center bg-background px-4 py-12 relative">
+      <MoneyWellMotionLayer />
+      <div className="relative z-10 w-full max-w-md rounded-2xl border border-border bg-card/85 backdrop-blur-md p-8 shadow-xl space-y-6 mw-modal-enter">
         <div className="space-y-2 text-center">
           <img
             src="/moneywell-logo.jpg"

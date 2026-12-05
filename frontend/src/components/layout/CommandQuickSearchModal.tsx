@@ -1,0 +1,136 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Search, X } from "lucide-react";
+import { searchInstruments, type InstrumentSummary } from "@/lib/api";
+
+interface CommandQuickSearchModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectSymbol: (symbol: string) => void;
+}
+
+const DEFAULT_QUICK_STOCKS = [
+  { symbol: "RELIANCE", company_name: "Reliance Industries Ltd." },
+  { symbol: "TCS", company_name: "Tata Consultancy Services Ltd." },
+  { symbol: "WIPRO", company_name: "Wipro Ltd." },
+  { symbol: "HDFCBANK", company_name: "HDFC Bank Ltd." },
+  { symbol: "ICICIBANK", company_name: "ICICI Bank Ltd." },
+  { symbol: "KOTAKBANK", company_name: "Kotak Mahindra Bank Ltd." },
+  { symbol: "SBIN", company_name: "State Bank of India" },
+  { symbol: "BHARTIARTL", company_name: "Bharti Airtel Ltd." },
+];
+
+export function CommandQuickSearchModal({
+  isOpen,
+  onClose,
+  onSelectSymbol,
+}: CommandQuickSearchModalProps) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<InstrumentSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResults([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      searchInstruments(trimmed, "IN")
+        .then((list) => {
+          if (!cancelled) setResults(list.slice(0, 10));
+        })
+        .catch(() => {
+          if (!cancelled) setResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, query]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center pt-20 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="mw-modal-enter w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+        <div className="p-3 border-b border-border flex items-center gap-2.5">
+          <Search className="h-4 w-4 text-accent shrink-0" />
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search any of 2,800+ NSE stocks (e.g. TCS, TATASTEEL, HAL)..."
+            className="w-full bg-transparent text-sm outline-none"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md border border-border text-muted-foreground hover:text-foreground"
+            aria-label="Close quick search"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="max-h-72 overflow-y-auto divide-y divide-border">
+          {loading ? (
+            <div className="p-4 text-xs text-muted-foreground text-center">Searching NSE catalog...</div>
+          ) : query.trim() && results.length === 0 ? (
+            <div className="p-4 text-xs text-muted-foreground text-center">No matching NSE stocks found.</div>
+          ) : query.trim() ? (
+            results.map((inst) => (
+              <button
+                key={inst.instrument_id}
+                type="button"
+                onClick={() => {
+                  onSelectSymbol(inst.symbol);
+                  onClose();
+                }}
+                className="w-full px-4 py-2.5 text-left flex items-center justify-between text-xs hover:bg-muted/60 transition-colors"
+              >
+                <div>
+                  <span className="font-mono font-bold text-foreground">{inst.canonical_code}</span>
+                  <span className="text-muted-foreground ml-2">{inst.company_name}</span>
+                </div>
+                <span className="text-[11px] font-mono text-accent">Open Chart →</span>
+              </button>
+            ))
+          ) : (
+            DEFAULT_QUICK_STOCKS.map((item) => (
+              <button
+                key={item.symbol}
+                type="button"
+                onClick={() => {
+                  onSelectSymbol(item.symbol);
+                  onClose();
+                }}
+                className="w-full px-4 py-2.5 text-left flex items-center justify-between text-xs hover:bg-muted/60 transition-colors"
+              >
+                <div>
+                  <span className="font-mono font-bold text-foreground">NSE:{item.symbol}</span>
+                  <span className="text-muted-foreground ml-2">{item.company_name}</span>
+                </div>
+                <span className="text-[11px] font-mono text-accent">Open Chart →</span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

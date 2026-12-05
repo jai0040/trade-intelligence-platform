@@ -20,6 +20,7 @@ import {
   Moon,
   Newspaper,
   Radar,
+  Search,
   Settings,
   ShieldAlert,
   Sparkles,
@@ -30,11 +31,15 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { UserProfile } from "@/lib/api";
+import type { IndexSnapshot, ScannerHit, UserProfile } from "@/lib/api";
 import type { StreamConnectionState } from "@/lib/useRealtimeStream";
 import { cn, formatMarketClock } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { ComplianceModal } from "@/components/legal/ComplianceModal";
+import { CommandQuickSearchModal } from "@/components/layout/CommandQuickSearchModal";
+import { MarketMarqueeBar } from "@/components/layout/MarketMarqueeBar";
+import { MoneyWellMotionLayer, triggerGoldSweepBeam } from "@/components/layout/MoneyWellMotionLayer";
+import { MoneyWellQuickDock } from "@/components/layout/MoneyWellQuickDock";
 
 export type MarketScope = "ALL" | "IN" | "US";
 
@@ -60,29 +65,38 @@ export type NavSectionId =
 interface NavItem {
   id: NavSectionId;
   label: string;
+  group: "Markets" | "Intelligence & Flow" | "Portfolio & Logs" | "Research & Account" | "Administration";
   badge?: string;
   adminOnly?: boolean;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const SUBSCRIBER_NAV: NavItem[] = [
-  { id: "overview", label: "Dashboard", icon: LayoutDashboard },
-  { id: "india-market", label: "India Market (NSE/BSE)", icon: TrendingUp },
-  { id: "us-market", label: "US Market (NASDAQ/NYSE)", icon: Globe },
-  { id: "market-overview", label: "Market Overview", icon: Activity },
-  { id: "scanner", label: "Stock Scanner", icon: Radar },
-  { id: "opportunities", label: "Trading Opportunities", icon: Sparkles },
-  { id: "order-block", label: "Order Flow & Zones", badge: "LIVE", icon: Layers },
-  { id: "stock-analysis", label: "Stock Analysis & Charts", icon: LineChart },
-  { id: "news", label: "News & Filings", icon: Newspaper },
-  { id: "ai-analyst", label: "AI Analyst", icon: Bot },
-  { id: "watchlist", label: "Portfolio / Watchlist", icon: Star },
-  { id: "journal", label: "Trading Journal", icon: BookOpen },
-  { id: "performance", label: "Historical Performance", icon: BarChart3 },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "subscription", label: "Subscription & Billing", icon: CreditCard },
-  { id: "settings", label: "Account Settings", icon: Settings },
-  { id: "admin", label: "Super Admin Panel", adminOnly: true, icon: ShieldAlert },
+  { id: "overview", label: "Dashboard", group: "Markets", icon: LayoutDashboard },
+  { id: "india-market", label: "India Market (NSE/BSE)", group: "Markets", icon: TrendingUp },
+  { id: "us-market", label: "US Market (NASDAQ/NYSE)", group: "Markets", icon: Globe },
+  { id: "market-overview", label: "Market Overview", group: "Markets", icon: Activity },
+  { id: "scanner", label: "Stock Scanner", group: "Intelligence & Flow", icon: Radar },
+  { id: "opportunities", label: "Trading Opportunities", group: "Intelligence & Flow", icon: Sparkles },
+  { id: "order-block", label: "Order Flow & Zones", group: "Intelligence & Flow", badge: "LIVE", icon: Layers },
+  { id: "stock-analysis", label: "Stock Analysis & Charts", group: "Intelligence & Flow", icon: LineChart },
+  { id: "watchlist", label: "Portfolio / Watchlist", group: "Portfolio & Logs", icon: Star },
+  { id: "journal", label: "Trading Journal", group: "Portfolio & Logs", icon: BookOpen },
+  { id: "performance", label: "Historical Performance", group: "Portfolio & Logs", icon: BarChart3 },
+  { id: "news", label: "News & Filings", group: "Research & Account", icon: Newspaper },
+  { id: "ai-analyst", label: "AI Analyst", group: "Research & Account", icon: Bot },
+  { id: "notifications", label: "Notifications", group: "Research & Account", icon: Bell },
+  { id: "subscription", label: "Subscription & Billing", group: "Research & Account", icon: CreditCard },
+  { id: "settings", label: "Account Settings", group: "Research & Account", icon: Settings },
+  { id: "admin", label: "Super Admin Panel", group: "Administration", adminOnly: true, icon: ShieldAlert },
+];
+
+const NAV_GROUPS: NavItem["group"][] = [
+  "Markets",
+  "Intelligence & Flow",
+  "Portfolio & Logs",
+  "Research & Account",
+  "Administration",
 ];
 
 interface AppShellProps {
@@ -96,6 +110,9 @@ interface AppShellProps {
   unreadNotifications?: number;
   streamState?: StreamConnectionState;
   killSwitchEnabled?: boolean;
+  indices?: IndexSnapshot[];
+  scannerHits?: ScannerHit[];
+  onInspectSymbol?: (symbol: string) => void;
 }
 
 export function AppShell({
@@ -109,14 +126,37 @@ export function AppShell({
   unreadNotifications = 0,
   streamState = "offline",
   killSwitchEnabled = false,
+  indices = [],
+  scannerHits = [],
+  onInspectSymbol,
 }: AppShellProps) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [complianceModalOpen, setComplianceModalOpen] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [clocks, setClocks] = useState<{ ist: string; et: string }>({
     ist: "--:--:--",
     et: "--:--:--",
   });
+
+  // Ensure Dark Mode is strictly applied by default on load
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
+  // Global Ctrl+K Quick Search shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setQuickSearchOpen((v) => !v);
+      } else if (e.key === "Escape") {
+        setQuickSearchOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     const updateClocks = () => {
@@ -134,7 +174,7 @@ export function AppShell({
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
-    document.documentElement.classList.toggle("dark", next === "dark");
+    triggerGoldSweepBeam();
   };
 
   const visibleNav = SUBSCRIBER_NAV.filter((item) => {
@@ -143,6 +183,7 @@ export function AppShell({
   });
 
   const handleNavSelect = (id: NavSectionId) => {
+    triggerGoldSweepBeam();
     onNavChange(id);
     if (id === "india-market") onMarketScopeChange("IN");
     if (ENABLE_US_MARKET && id === "us-market") onMarketScopeChange("US");
@@ -150,9 +191,11 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex">
+    <div className="min-h-screen bg-background text-foreground flex relative">
+      <MoneyWellMotionLayer />
+
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/70 backdrop-blur">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/85 backdrop-blur-md relative z-10">
         <div className="h-16 px-4 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -162,44 +205,56 @@ export function AppShell({
             />
             <div className="min-w-0">
               <div className="text-sm font-bold tracking-tight truncate">MoneyWell</div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground truncate">
+              <div className="text-[10px] uppercase tracking-wider text-accent font-medium truncate">
                 Investments • {ENABLE_US_MARKET ? "Multi-Market" : "NSE/BSE"}
               </div>
             </div>
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeNav === item.id;
-            const showUnread = item.id === "notifications" && unreadNotifications > 0;
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+          {NAV_GROUPS.map((groupName) => {
+            const groupItems = visibleNav.filter((item) => item.group === groupName);
+            if (groupItems.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavSelect(item.id)}
-                className={cn(
-                  "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors",
-                  isActive
-                    ? "bg-accent/15 text-accent border border-accent/30"
-                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {showUnread ? (
-                  <span className="px-1.5 py-0.5 rounded-full bg-accent text-accent-foreground text-[10px] font-mono tabular-nums">
-                    {unreadNotifications}
-                  </span>
-                ) : item.badge ? (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                    {item.badge}
-                  </span>
-                ) : null}
-              </button>
+              <div key={groupName} className="space-y-1">
+                <div className="px-2.5 pt-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground/80">
+                  {groupName}
+                </div>
+                {groupItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeNav === item.id;
+                  const showUnread = item.id === "notifications" && unreadNotifications > 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavSelect(item.id)}
+                      className={cn(
+                        "mw-nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium",
+                        isActive
+                          ? "bg-accent/15 text-accent border border-accent/40 shadow-sm font-semibold"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        {isActive && <span className="h-3.5 w-1 rounded-full bg-accent shrink-0" />}
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {showUnread ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-accent text-accent-foreground text-[10px] font-mono tabular-nums">
+                          {unreadNotifications}
+                        </span>
+                      ) : item.badge ? (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                          {item.badge}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -276,7 +331,13 @@ export function AppShell({
       )}
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 relative z-10">
+        <MarketMarqueeBar
+          indices={indices}
+          scannerHits={scannerHits}
+          onInspectSymbol={onInspectSymbol}
+        />
+
         {killSwitchEnabled && (
           <div
             role="alert"
@@ -291,7 +352,7 @@ export function AppShell({
         )}
 
         {/* Top Bar */}
-        <header className="h-16 border-b border-border bg-card/60 backdrop-blur px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-16 border-b border-border bg-card/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -322,10 +383,24 @@ export function AppShell({
                 ))}
               </div>
             ) : (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-medium text-foreground shadow-sm">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card/85 text-xs font-medium text-foreground shadow-sm">
                 <TrendingUp className="h-3.5 w-3.5 text-accent" />
                 <span>India Market (NSE/BSE)</span>
               </div>
+            )}
+
+            {user && onInspectSymbol && (
+              <button
+                type="button"
+                onClick={() => setQuickSearchOpen(true)}
+                className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-muted/40 text-xs text-muted-foreground hover:text-foreground hover:border-accent/50 transition-colors"
+              >
+                <Search className="h-3.5 w-3.5 text-accent" />
+                <span>Quick Jump Stock...</span>
+                <span className="px-1.5 py-0.5 rounded border border-border bg-card text-[10px] font-mono">
+                  Ctrl+K
+                </span>
+              </button>
             )}
           </div>
 
@@ -413,8 +488,26 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main key={activeNav} className="mw-page-enter flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
       </div>
+
+      {user && (
+        <MoneyWellQuickDock
+          activeNav={activeNav}
+          onNavigate={handleNavSelect}
+          onOpenSearch={onInspectSymbol ? () => setQuickSearchOpen(true) : undefined}
+        />
+      )}
+
+      {onInspectSymbol && (
+        <CommandQuickSearchModal
+          isOpen={quickSearchOpen}
+          onClose={() => setQuickSearchOpen(false)}
+          onSelectSymbol={onInspectSymbol}
+        />
+      )}
 
       <ComplianceModal
         isOpen={complianceModalOpen}

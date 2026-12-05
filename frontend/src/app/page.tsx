@@ -244,6 +244,12 @@ export default function TradingIntelligenceDashboardPage() {
       unreadNotifications={unreadCount}
       streamState={streamState}
       killSwitchEnabled={killSwitchEnabled}
+      indices={indices}
+      scannerHits={scannerHits}
+      onInspectSymbol={(sym) => {
+        setSelectedSymbol(sym);
+        setActiveNav("stock-analysis");
+      }}
     >
       {!authChecked ? (
         <div className="py-24 text-center text-sm text-muted-foreground">

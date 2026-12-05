@@ -4,27 +4,29 @@
 
 @layer base {
   :root {
-    --background: 210 25% 98%;
-    --foreground: 222 47% 11%;
+    /* MoneyWell Warm Ivory & Bronze-Gold (Light Mode) */
+    --background: 40 38% 97%;
+    --foreground: 30 14% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
-    --muted: 214 20% 93%;
-    --muted-foreground: 215 16% 42%;
-    --border: 214 20% 86%;
-    --accent: 199 89% 48%;
-    --accent-foreground: 210 40% 98%;
+    --card-foreground: 30 14% 11%;
+    --muted: 39 33% 92%;
+    --muted-foreground: 32 10% 40%;
+    --border: 36 25% 86%;
+    --accent: 43 88% 38%;
+    --accent-foreground: 0 0% 100%;
   }
 
   .dark {
-    --background: 222 48% 5%;
-    --foreground: 210 40% 96%;
-    --card: 222 42% 9%;
-    --card-foreground: 210 40% 96%;
-    --muted: 220 32% 14%;
-    --muted-foreground: 215 20% 62%;
-    --border: 218 28% 18%;
-    --accent: 199 89% 56%;
-    --accent-foreground: 222 48% 6%;
+    /* MoneyWell Obsidian Charcoal & Metallic Gold (Default Dark Mode) */
+    --background: 223 24% 6%;
+    --foreground: 40 24% 94%;
+    --card: 223 28% 10%;
+    --card-foreground: 40 24% 94%;
+    --muted: 223 22% 15%;
+    --muted-foreground: 222 12% 65%;
+    --border: 226 17% 19%;
+    --accent: 43 89% 64%;
+    --accent-foreground: 223 24% 6%;
   }
 
   * {
@@ -38,4 +40,180 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* --- MoneyWell Motion & Living Background Animations --- */
+@keyframes mw-ticker-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes mw-gold-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes mw-gold-ripple-inner {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.8);
+    opacity: 0;
+  }
+}
+
+@keyframes mw-page-spring-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mw-modal-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes mw-beam-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.9;
+  }
+  65% {
+    transform: translateX(0%);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+@keyframes mw-coin-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(212, 175, 55, 0);
+  }
+}
+
+@keyframes mw-orb-float {
+  0%,
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(24px, -16px) scale(1.07);
+  }
+}
+
+.mw-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: mw-ticker-scroll 38s linear infinite;
+}
+
+.mw-marquee-wrap:hover .mw-marquee-track {
+  animation-play-state: paused;
+}
+
+.mw-ambient-grid {
+  background-image:
+    linear-gradient(to right, rgba(212, 175, 55, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 175, 55, 0.05) 1px, transparent 1px);
+  background-size: 46px 46px;
+}
+
+.mw-ambient-orb {
+  animation: mw-orb-float 15s ease-in-out infinite;
+}
+
+.mw-page-enter {
+  animation: mw-page-spring-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mw-modal-enter {
+  animation: mw-modal-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mw-nav-btn {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+}
+
+.mw-nav-btn:hover {
+  transform: translateX(2px);
+}
+
+.mw-nav-btn:active {
+  transform: scale(0.98);
+}
+
+.mw-click-ripple-outer {
+  position: fixed;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: 2px solid #d4af37;
+  pointer-events: none;
+  z-index: 9999;
+  animation: mw-gold-ripple 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mw-click-ripple-inner {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(252, 231, 156, 0.9), rgba(212, 175, 55, 0));
+  pointer-events: none;
+  z-index: 9999;
+  animation: mw-gold-ripple-inner 400ms ease-out forwards;
+}
+
+.mw-top-gold-beam {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 9998;
+  background: linear-gradient(90deg, transparent, #f5c451, #c81e1e, #f5c451, transparent);
+  pointer-events: none;
+  animation: mw-beam-sweep 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mw-coin-fab {
+  animation: mw-coin-breathe 2.6s ease-in-out infinite;
+}
+
+.mw-spotlight-card {
+  background-image: radial-gradient(
+    220px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(212, 175, 55, 0.12),
+    transparent 72%
+  );
 }
