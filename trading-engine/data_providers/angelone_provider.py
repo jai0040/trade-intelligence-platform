@@ -41,25 +41,25 @@ ANGELONE_BASE_URL = "https://apiconnect.angelone.in"
 
 # Representative mapping of top liquid NSE equities to AngelOne symbol tokens
 ANGELONE_NSE_SCRIP_TOKENS: dict[str, dict[str, Any]] = {
-    "RELIANCE": {"token": "2885", "symbol": "RELIANCE-EQ", "name": "Reliance Industries Ltd.", "tick": Decimal("0.05")},
-    "TCS": {"token": "11536", "symbol": "TCS-EQ", "name": "Tata Consultancy Services Ltd.", "tick": Decimal("0.05")},
-    "INFY": {"token": "1594", "symbol": "INFY-EQ", "name": "Infosys Ltd.", "tick": Decimal("0.05")},
-    "HDFCBANK": {"token": "1333", "symbol": "HDFCBANK-EQ", "name": "HDFC Bank Ltd.", "tick": Decimal("0.05")},
-    "ICICIBANK": {"token": "4963", "symbol": "ICICIBANK-EQ", "name": "ICICI Bank Ltd.", "tick": Decimal("0.05")},
-    "SBIN": {"token": "3045", "symbol": "SBIN-EQ", "name": "State Bank of India", "tick": Decimal("0.05")},
-    "TMPV": {"token": "3456", "symbol": "TMPV-EQ", "name": "Tata Motors Passenger Vehicles Ltd.", "tick": Decimal("0.05")},
-    "TMCV": {"token": "759782", "symbol": "TMCV-EQ", "name": "Tata Motors Commercial Vehicles Ltd.", "tick": Decimal("0.05")},
-    "BHARTIARTL": {"token": "10604", "symbol": "BHARTIARTL-EQ", "name": "Bharti Airtel Ltd.", "tick": Decimal("0.05")},
-    "ITC": {"token": "1660", "symbol": "ITC-EQ", "name": "ITC Ltd.", "tick": Decimal("0.05")},
-    "KOTAKBANK": {"token": "1922", "symbol": "KOTAKBANK-EQ", "name": "Kotak Mahindra Bank Ltd.", "tick": Decimal("0.05")},
-    "LT": {"token": "11483", "symbol": "LT-EQ", "name": "Larsen & Toubro Ltd.", "tick": Decimal("0.05")},
-    "AXISBANK": {"token": "5900", "symbol": "AXISBANK-EQ", "name": "Axis Bank Ltd.", "tick": Decimal("0.05")},
-    "MARUTI": {"token": "10999", "symbol": "MARUTI-EQ", "name": "Maruti Suzuki India Ltd.", "tick": Decimal("0.05")},
-    "BAJFINANCE": {"token": "317", "symbol": "BAJFINANCE-EQ", "name": "Bajaj Finance Ltd.", "tick": Decimal("0.05")},
-    "ASIANPAINT": {"token": "236", "symbol": "ASIANPAINT-EQ", "name": "Asian Paints Ltd.", "tick": Decimal("0.05")},
-    "TITAN": {"token": "3506", "symbol": "TITAN-EQ", "name": "Titan Company Ltd.", "tick": Decimal("0.05")},
-    "WIPRO": {"token": "3787", "symbol": "WIPRO-EQ", "name": "Wipro Ltd.", "tick": Decimal("0.05")},
-    "SUNPHARMA": {"token": "3351", "symbol": "SUNPHARMA-EQ", "name": "Sun Pharmaceutical Industries Ltd.", "tick": Decimal("0.05")},
+    "RELIANCE": {"token": "2885", "symbol": "RELIANCE-EQ", "name": "Reliance Industries Ltd.", "tick": Decimal("0.05"), "sector": "Energy"},
+    "TCS": {"token": "11536", "symbol": "TCS-EQ", "name": "Tata Consultancy Services Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "INFY": {"token": "1594", "symbol": "INFY-EQ", "name": "Infosys Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "HDFCBANK": {"token": "1333", "symbol": "HDFCBANK-EQ", "name": "HDFC Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "ICICIBANK": {"token": "4963", "symbol": "ICICIBANK-EQ", "name": "ICICI Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "SBIN": {"token": "3045", "symbol": "SBIN-EQ", "name": "State Bank of India", "tick": Decimal("0.05"), "sector": "Banking"},
+    "TMPV": {"token": "3456", "symbol": "TMPV-EQ", "name": "Tata Motors Passenger Vehicles Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
+    "TMCV": {"token": "759782", "symbol": "TMCV-EQ", "name": "Tata Motors Commercial Vehicles Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
+    "BHARTIARTL": {"token": "10604", "symbol": "BHARTIARTL-EQ", "name": "Bharti Airtel Ltd.", "tick": Decimal("0.05"), "sector": "Telecom"},
+    "ITC": {"token": "1660", "symbol": "ITC-EQ", "name": "ITC Ltd.", "tick": Decimal("0.05"), "sector": "FMCG"},
+    "KOTAKBANK": {"token": "1922", "symbol": "KOTAKBANK-EQ", "name": "Kotak Mahindra Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "LT": {"token": "11483", "symbol": "LT-EQ", "name": "Larsen & Toubro Ltd.", "tick": Decimal("0.05"), "sector": "Infra"},
+    "AXISBANK": {"token": "5900", "symbol": "AXISBANK-EQ", "name": "Axis Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "MARUTI": {"token": "10999", "symbol": "MARUTI-EQ", "name": "Maruti Suzuki India Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
+    "BAJFINANCE": {"token": "317", "symbol": "BAJFINANCE-EQ", "name": "Bajaj Finance Ltd.", "tick": Decimal("0.05"), "sector": "Financials"},
+    "ASIANPAINT": {"token": "236", "symbol": "ASIANPAINT-EQ", "name": "Asian Paints Ltd.", "tick": Decimal("0.05"), "sector": "Consumer"},
+    "TITAN": {"token": "3506", "symbol": "TITAN-EQ", "name": "Titan Company Ltd.", "tick": Decimal("0.05"), "sector": "Consumer"},
+    "WIPRO": {"token": "3787", "symbol": "WIPRO-EQ", "name": "Wipro Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "SUNPHARMA": {"token": "3351", "symbol": "SUNPHARMA-EQ", "name": "Sun Pharmaceutical Industries Ltd.", "tick": Decimal("0.05"), "sector": "Pharma"},
 }
 
 # Benchmark India indices supported by AngelOne Quote API
@@ -114,8 +114,11 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self._rate_lock = threading.Lock()
         self._catalog_lock = threading.Lock()
         self._quote_cache: dict[str, tuple[float, QuoteSnapshot]] = {}
+        self._full_quote_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._nfo_quote_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._bars_cache: dict[tuple[str, str], tuple[float, datetime, list[OHLCVBar]]] = {}
         self._catalog_by_symbol: dict[str, dict[str, Any]] = {}
+        self._nfo_fut_by_symbol: dict[str, dict[str, Any]] = {}
         self._catalog_loaded_at: float = 0.0
         self._yf_name_cache: dict[str, str] = {}
         self._last_hist_req_ts: float = 0.0
@@ -251,7 +254,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     currency="INR",
                     tick_size=meta["tick"],
                     lot_size=1,
-                    sector="Equity",
+                    sector=str(meta.get("sector") or "Equity"),
                     provider_symbols={
                         "angelone": meta["token"],
                         "angelone_symbol": meta["symbol"],
@@ -311,24 +314,27 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         )
 
     def _ensure_catalog_loaded(self) -> None:
-        """Lazy-load AngelOne's full NSE equity catalog from disk cache or OpenAPI Scrip Master."""
+        """Lazy-load AngelOne's full NSE equity catalog + nearest NFO FUTSTK tokens from Scrip Master."""
         now_ts = time.time()
         with self._catalog_lock:
             if self._catalog_by_symbol and (now_ts - self._catalog_loaded_at) < 86400.0:
                 return
 
-            cache_path = Path(tempfile.gettempdir()) / "angelone_nse_catalog_v1.json"
+            cache_path = Path(tempfile.gettempdir()) / "angelone_nse_catalog_v2.json"
             if cache_path.exists() and (now_ts - cache_path.stat().st_mtime) < 86400.0:
                 try:
                     raw = json.loads(cache_path.read_text(encoding="utf-8"))
-                    if isinstance(raw, dict) and raw:
-                        self._catalog_by_symbol = raw
+                    if isinstance(raw, dict) and raw.get("eq"):
+                        self._catalog_by_symbol = raw["eq"]
+                        self._nfo_fut_by_symbol = raw.get("nfo_fut") or {}
                         self._catalog_loaded_at = now_ts
                         return
                 except Exception:
                     pass
 
             catalog: dict[str, dict[str, Any]] = {}
+            nfo_fut: dict[str, dict[str, Any]] = {}
+            today_date = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
             try:
                 req = urllib.request.Request(
                     "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json",
@@ -338,8 +344,9 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
                 if isinstance(rows, list):
                     for item in rows:
+                        seg = item.get("exch_seg")
                         if (
-                            item.get("exch_seg") == "NSE"
+                            seg == "NSE"
                             and str(item.get("symbol", "")).endswith("-EQ")
                             and item.get("token")
                         ):
@@ -349,7 +356,6 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                             tick_raw = item.get("tick_size") or "0.05"
                             try:
                                 tick_num = float(tick_raw)
-                                # AngelOne Scrip Master reports tick_size in paise (e.g. 5.0 -> 0.05 INR)
                                 tick_val = str(round(tick_num / 100.0, 4)) if tick_num >= 1.0 else str(tick_num)
                             except Exception:
                                 tick_val = "0.05"
@@ -360,9 +366,36 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                                 "lot": max(1, int(item.get("lotsize") or 1)),
                                 "tick": tick_val,
                             }
+                        elif (
+                            seg == "NFO"
+                            and item.get("instrumenttype") == "FUTSTK"
+                            and item.get("token")
+                        ):
+                            underlying = str(item.get("name") or "").strip().upper()
+                            exp_str = str(item.get("expiry") or "").strip().upper()
+                            if not underlying or not exp_str:
+                                continue
+                            try:
+                                exp_dt = datetime.strptime(exp_str, "%d%b%Y").date()
+                            except Exception:
+                                continue
+                            if exp_dt < today_date:
+                                continue
+                            prev = nfo_fut.get(underlying)
+                            if prev is None or exp_dt.isoformat() < prev["expiry_iso"]:
+                                nfo_fut[underlying] = {
+                                    "sym": underlying,
+                                    "tsym": str(item.get("symbol") or ""),
+                                    "tok": str(item["token"]),
+                                    "expiry_iso": exp_dt.isoformat(),
+                                    "lot": max(1, int(item.get("lotsize") or 1)),
+                                }
                 if catalog:
                     try:
-                        cache_path.write_text(json.dumps(catalog), encoding="utf-8")
+                        cache_path.write_text(
+                            json.dumps({"eq": catalog, "nfo_fut": nfo_fut}),
+                            encoding="utf-8",
+                        )
                     except Exception:
                         pass
             except Exception as exc:
@@ -379,6 +412,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     }
 
             self._catalog_by_symbol = catalog
+            self._nfo_fut_by_symbol = nfo_fut
             self._catalog_loaded_at = now_ts
 
     def _lookup_yahoo_company_names(self, query: str) -> list[tuple[str, str]]:
@@ -669,10 +703,129 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     delay_seconds=0,
                 )
                 self._quote_cache[inst.instrument_id] = (now_ts, snap)
+                self._full_quote_cache[inst.instrument_id] = (now_ts, item)
                 if inst.instrument_id in requested_ids:
                     snapshots[inst.instrument_id] = snap
 
             return snapshots
+
+    def get_order_flow_snapshots(self, instruments: list[Instrument]) -> dict[str, dict[str, Any]]:
+        """Return live Spot Order Book depth (totBuyQuan/totSellQuan/VWAP) + nearest NFO FUTSTK Open Interest."""
+        if not instruments:
+            return {}
+        self.get_quotes(instruments)
+        self._ensure_catalog_loaded()
+
+        now_ts = time.time()
+        nfo_needed: list[tuple[str, str]] = []
+        nfo_data_by_sym: dict[str, dict[str, Any]] = {}
+
+        for inst in instruments:
+            sym = inst.symbol.upper()
+            fut_meta = self._nfo_fut_by_symbol.get(sym)
+            if not fut_meta:
+                continue
+            cached_nfo = self._nfo_quote_cache.get(sym)
+            if cached_nfo and (now_ts - cached_nfo[0]) < 15.0:
+                nfo_data_by_sym[sym] = cached_nfo[1]
+            else:
+                nfo_needed.append((sym, str(fut_meta["tok"])))
+
+        if nfo_needed:
+            try:
+                headers = self._get_auth_headers()
+                used_token = headers["Authorization"].removeprefix("Bearer ")
+                url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
+                tok_to_sym = {tok: sym for sym, tok in nfo_needed[:45]}
+                payload = {"mode": "FULL", "exchangeTokens": {"NFO": list(tok_to_sym.keys())}}
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                self._throttle_api(0.45)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                if not res.get("status") and (
+                    res.get("errorCode") == "AG8001" or "token" in str(res.get("message", "")).lower()
+                ):
+                    used_token = self._refresh_jwt_if_stale(used_token)
+                    headers["Authorization"] = f"Bearer {used_token}"
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    self._throttle_api(0.45)
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        res = json.loads(resp.read().decode("utf-8"))
+                data_field = res.get("data")
+                fetched = data_field.get("fetched", []) if isinstance(data_field, dict) else (data_field if isinstance(data_field, list) else [])
+                for row in fetched:
+                    tok = str(row.get("symbolToken") or "")
+                    sym = tok_to_sym.get(tok)
+                    if sym:
+                        self._nfo_quote_cache[sym] = (now_ts, row)
+                        nfo_data_by_sym[sym] = row
+            except Exception as exc:
+                logger.info("NFO Futures OI quote batch skipped (%s); using spot order book depth.", exc)
+
+        result: dict[str, dict[str, Any]] = {}
+        for inst in instruments:
+            raw_entry = self._full_quote_cache.get(inst.instrument_id)
+            raw = raw_entry[1] if raw_entry else {}
+            fut_row = nfo_data_by_sym.get(inst.symbol.upper()) or {}
+            fut_meta = self._nfo_fut_by_symbol.get(inst.symbol.upper()) or {}
+
+            depth = raw.get("depth") if isinstance(raw.get("depth"), dict) else {}
+            buy_depth_raw = depth.get("buy") if isinstance(depth.get("buy"), list) else []
+            sell_depth_raw = depth.get("sell") if isinstance(depth.get("sell"), list) else []
+
+            tot_buy = int(raw.get("totBuyQuan") or 0)
+            tot_sell = int(raw.get("totSellQuan") or 0)
+            if tot_buy == 0 and buy_depth_raw:
+                tot_buy = sum(int(lvl.get("quantity") or 0) for lvl in buy_depth_raw)
+            if tot_sell == 0 and sell_depth_raw:
+                tot_sell = sum(int(lvl.get("quantity") or 0) for lvl in sell_depth_raw)
+
+            fut_oi = int(fut_row.get("opnInterest") or raw.get("opnInterest") or 0) or None
+            result[inst.instrument_id] = {
+                "total_buy_qty": tot_buy,
+                "total_sell_qty": tot_sell,
+                "vwap": Decimal(str(raw.get("avgPrice") or raw.get("ltp") or "0")),
+                "net_change": Decimal(str(raw.get("netChange") or "0")),
+                "percent_change": Decimal(str(raw.get("percentChange") or "0")),
+                "day_open": Decimal(str(raw.get("open") or "0")),
+                "day_high": Decimal(str(raw.get("high") or "0")),
+                "day_low": Decimal(str(raw.get("low") or "0")),
+                "futures_oi": fut_oi,
+                "futures_symbol": fut_meta.get("tsym") if fut_oi is not None else None,
+                "futures_pct_change": (
+                    Decimal(str(fut_row.get("percentChange") or "0"))
+                    if fut_row.get("percentChange") is not None
+                    else None
+                ),
+                "oi_source": "NFO_FUTURES" if fut_row.get("opnInterest") else "SPOT_ORDERBOOK",
+                "depth_buy": [
+                    {
+                        "price": str(lvl.get("price") or "0"),
+                        "quantity": int(lvl.get("quantity") or 0),
+                        "orders": int(lvl.get("orders") or 0),
+                    }
+                    for lvl in buy_depth_raw[:5]
+                ],
+                "depth_sell": [
+                    {
+                        "price": str(lvl.get("price") or "0"),
+                        "quantity": int(lvl.get("quantity") or 0),
+                        "orders": int(lvl.get("orders") or 0),
+                    }
+                    for lvl in sell_depth_raw[:5]
+                ],
+            }
+        return result
 
     def get_bars(
         self,

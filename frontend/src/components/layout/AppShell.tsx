@@ -11,6 +11,7 @@ import {
   Bot,
   CreditCard,
   Globe,
+  Layers,
   LayoutDashboard,
   LineChart,
   LogIn,
@@ -44,6 +45,7 @@ export type NavSectionId =
   | "market-overview"
   | "scanner"
   | "opportunities"
+  | "order-block"
   | "stock-analysis"
   | "news"
   | "ai-analyst"
@@ -70,6 +72,7 @@ const SUBSCRIBER_NAV: NavItem[] = [
   { id: "market-overview", label: "Market Overview", icon: Activity },
   { id: "scanner", label: "Stock Scanner", icon: Radar },
   { id: "opportunities", label: "Trading Opportunities", icon: Sparkles },
+  { id: "order-block", label: "Order Block & Flow", badge: "LIVE", icon: Layers },
   { id: "stock-analysis", label: "Stock Analysis & Charts", icon: LineChart },
   { id: "news", label: "News & Filings", icon: Newspaper },
   { id: "ai-analyst", label: "AI Analyst", icon: Bot },

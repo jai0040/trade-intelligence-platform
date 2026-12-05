@@ -1003,3 +1003,161 @@ def fetch_instrument_dossier(
         "active_signal_count": len(matching_signals),
         "latest_signal_summary": latest_sig_summary,
     }
+
+
+_ORDER_BLOCK_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_ORDER_BLOCK_LOCK = threading.Lock()
+
+
+def fetch_market_order_blocks(
+    market_code: MarketCode,
+    *,
+    timeframe: str = "5m",
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Compute live Buyer/Seller Order Flow, Order Block Zones, S/R Levels & Build-Up across the universe."""
+    from domain.models import AssetType
+    from signal_engine.order_block import evaluate_instrument_order_flow
+
+    now = now_utc or datetime.now(timezone.utc)
+    now_ts = time.time()
+    cache_key = (market_code.value, timeframe)
+
+    with _ORDER_BLOCK_LOCK:
+        cached = _ORDER_BLOCK_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < 15.0:
+            return cached[1]
+
+    provider = providers.get(market_code)
+    if provider is None:
+        raise APIError(
+            status_code=503,
+            code="PROVIDER_UNAVAILABLE",
+            message=f"No market data provider configured for {market_code.value}.",
+        )
+    equities = [
+        inst
+        for inst in provider.get_universe(market_code)
+        if inst.asset_type in {AssetType.EQUITY.value, AssetType.ETF.value}
+    ]
+
+    t0 = time.perf_counter()
+    try:
+        quotes = provider.get_quotes(equities, as_of_utc=now)
+        flow_map = (
+            provider.get_order_flow_snapshots(equities)
+            if hasattr(provider, "get_order_flow_snapshots")
+            else {}
+        )
+        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        monitor.record_success(provider.provider_code, market_code.value, latency_ms=latency_ms, now_utc=now)
+    except ProviderUnavailableError as exc:
+        monitor.record_failure(provider.provider_code, market_code.value, error_message=exc.reason, now_utc=now)
+        raise APIError(
+            status_code=503,
+            code="PROVIDER_UNAVAILABLE",
+            message="Order flow data provider temporarily unavailable.",
+            details={"provider": provider.provider_code},
+        ) from exc
+
+    lookback_days = 60 if timeframe == "1d" else (14 if timeframe == "15m" else 7)
+    start_utc = now - timedelta(days=lookback_days)
+
+    evaluated: list[dict[str, Any]] = []
+    for inst in equities:
+        q = quotes.get(inst.instrument_id)
+        if q is None:
+            continue
+        try:
+            bars = provider.get_bars(inst, timeframe, start_utc, now)
+        except ProviderUnavailableError:
+            continue
+        ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+        row = evaluate_instrument_order_flow(
+            inst=inst,
+            quote=q,
+            flow_meta=flow_map.get(inst.instrument_id, {}),
+            bars=ordered,
+        )
+        if row is not None:
+            evaluated.append(row)
+
+    evaluated.sort(key=lambda r: (r["conviction_score"], abs(r["buy_pct"] - 50.0)), reverse=True)
+    for idx, item in enumerate(evaluated, start=1):
+        item["rank"] = idx
+
+    total_buy = sum(int(i["total_buy_qty"]) for i in evaluated)
+    total_sell = sum(int(i["total_sell_qty"]) for i in evaluated)
+    tot_all = max(1, total_buy + total_sell)
+    mkt_buy_pct = round((total_buy / tot_all) * 100.0, 1)
+    mkt_sell_pct = round(100.0 - mkt_buy_pct, 1)
+    bull_items = [i for i in evaluated if i["bias"] == "BULL"]
+    bear_items = [i for i in evaluated if i["bias"] == "BEAR"]
+
+    sector_acc: dict[str, dict[str, Any]] = {}
+    for i in evaluated:
+        sec = i["sector"] or "Equity"
+        rec = sector_acc.setdefault(
+            sec,
+            {"sector": sec, "bullish_count": 0, "bearish_count": 0, "buy_qty": 0, "sell_qty": 0},
+        )
+        if i["bias"] == "BULL":
+            rec["bullish_count"] += 1
+        else:
+            rec["bearish_count"] += 1
+        rec["buy_qty"] += int(i["total_buy_qty"])
+        rec["sell_qty"] += int(i["total_sell_qty"])
+
+    sectors: list[dict[str, Any]] = []
+    for sec, rec in sector_acc.items():
+        s_tot = max(1, rec["buy_qty"] + rec["sell_qty"])
+        sectors.append(
+            {
+                "sector": sec,
+                "bullish_count": rec["bullish_count"],
+                "bearish_count": rec["bearish_count"],
+                "buy_pct": round((rec["buy_qty"] / s_tot) * 100.0, 1),
+                "net_imbalance_pct": round(((rec["buy_qty"] - rec["sell_qty"]) / s_tot) * 100.0, 1),
+            }
+        )
+    sectors.sort(key=lambda s: s["net_imbalance_pct"], reverse=True)
+
+    sentiment = (
+        "STRONG BUYERS"
+        if mkt_buy_pct >= 58.0
+        else "BUYERS EDGE"
+        if mkt_buy_pct >= 52.0
+        else "STRONG SELLERS"
+        if mkt_sell_pct >= 58.0
+        else "SELLERS EDGE"
+        if mkt_sell_pct >= 52.0
+        else "BALANCED FLOW"
+    )
+
+    payload = {
+        "market_code": market_code.value,
+        "timeframe": timeframe,
+        "source_provider": provider.provider_code,
+        "generated_at_utc": now.isoformat(),
+        "summary": {
+            "total_stocks": len(evaluated),
+            "bullish_count": len(bull_items),
+            "bearish_count": len(bear_items),
+            "total_buy_qty": total_buy,
+            "total_sell_qty": total_sell,
+            "market_buy_pct": mkt_buy_pct,
+            "market_sell_pct": mkt_sell_pct,
+            "sentiment_label": sentiment,
+        },
+        "sectors": sectors,
+        "top_bull": bull_items[:3],
+        "top_bear": bear_items[:3],
+        "items": evaluated,
+    }
+
+    with _ORDER_BLOCK_LOCK:
+        _ORDER_BLOCK_CACHE[cache_key] = (now_ts, payload)
+    return payload
+

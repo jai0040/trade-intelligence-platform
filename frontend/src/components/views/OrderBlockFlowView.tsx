@@ -1,0 +1,853 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  Layers,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from "lucide-react";
+import type { MarketScope } from "@/components/layout/AppShell";
+import {
+  fetchMarketOrderBlocks,
+  type OrderBlockBoardResponse,
+  type OrderBlockItem,
+} from "@/lib/api";
+import { cn, formatCurrencyPrice } from "@/lib/utils";
+
+interface OrderBlockFlowViewProps {
+  marketScope: MarketScope;
+  onInspectSymbol?: (symbol: string) => void;
+}
+
+function formatQtyCompact(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return "0";
+  if (val >= 10_000_000) return `${(val / 10_000_000).toFixed(2)}Cr`;
+  if (val >= 100_000) return `${(val / 100_000).toFixed(2)}L`;
+  if (val >= 1_000) return `${(val / 1_000).toFixed(1)}K`;
+  return String(val);
+}
+
+function MiniOrderBlockSparkline({
+  points,
+  isBull,
+  obLow,
+  obHigh,
+  r1,
+  s1,
+}: {
+  points: number[];
+  isBull: boolean;
+  obLow: number;
+  obHigh: number;
+  r1: number;
+  s1: number;
+}) {
+  if (points.length < 2) return null;
+  const allVals = [...points, obLow, obHigh, r1, s1].filter((v) => Number.isFinite(v) && v > 0);
+  const min = Math.min(...allVals);
+  const max = Math.max(...allVals);
+  const span = Math.max(0.01, max - min);
+  const w = 160;
+  const h = 56;
+  const yOf = (val: number) => h - 6 - ((val - min) / span) * (h - 12);
+
+  const path = points
+    .map((p, idx) => {
+      const x = 4 + (idx / Math.max(1, points.length - 1)) * (w - 8);
+      return `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${yOf(p).toFixed(1)}`;
+    })
+    .join(" ");
+
+  const zTop = Math.min(yOf(obHigh), yOf(obLow));
+  const zHeight = Math.max(4, Math.abs(yOf(obLow) - yOf(obHigh)));
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-14 rounded bg-muted/40 border border-border/60">
+      <rect
+        x={4}
+        y={zTop}
+        width={w - 8}
+        height={zHeight}
+        fill={isBull ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)"}
+      />
+      <line
+        x1={4}
+        y1={yOf(r1)}
+        x2={w - 4}
+        y2={yOf(r1)}
+        stroke="rgba(16,185,129,0.45)"
+        strokeDasharray="3 3"
+        strokeWidth="1"
+      />
+      <line
+        x1={4}
+        y1={yOf(s1)}
+        x2={w - 4}
+        y2={yOf(s1)}
+        stroke="rgba(239,68,68,0.45)"
+        strokeDasharray="3 3"
+        strokeWidth="1"
+      />
+      <path
+        d={path}
+        fill="none"
+        stroke={isBull ? "#10b981" : "#ef4444"}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function DetailedOrderBlockSvg({ item }: { item: OrderBlockItem }) {
+  const pts = item.sparkline.length >= 2 ? item.sparkline : [Number(item.last_price)];
+  const r4 = Number(item.r4);
+  const r3 = Number(item.r3);
+  const r2 = Number(item.r2);
+  const r1 = Number(item.r1);
+  const s1 = Number(item.s1);
+  const s2 = Number(item.s2);
+  const obLow = Number(item.ob_zone_low);
+  const obHigh = Number(item.ob_zone_high);
+  const vwap = Number(item.vwap);
+
+  const vals = [...pts, r2, s2, obLow, obHigh, vwap].filter((v) => Number.isFinite(v) && v > 0);
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = Math.max(0.01, max - min);
+  const w = 520;
+  const h = 210;
+  const yOf = (v: number) => Math.max(12, Math.min(h - 12, h - 18 - ((v - min) / span) * (h - 36)));
+
+  const path = pts
+    .map((p, idx) => {
+      const x = 14 + (idx / Math.max(1, pts.length - 1)) * (w - 86);
+      return `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${yOf(p).toFixed(1)}`;
+    })
+    .join(" ");
+
+  const isBull = item.bias === "BULL";
+  const zTop = Math.min(yOf(obHigh), yOf(obLow));
+  const zH = Math.max(8, Math.abs(yOf(obLow) - yOf(obHigh)));
+
+  const levels = [
+    { label: "R4", val: r4, col: "#f59e0b" },
+    { label: "R3", val: r3, col: "#f59e0b" },
+    { label: "R2", val: r2, col: "#10b981" },
+    { label: "R1", val: r1, col: "#10b981" },
+    { label: "VWAP", val: vwap, col: "#0ea5e9" },
+    { label: "S1", val: s1, col: "#ef4444" },
+    { label: "S2", val: s2, col: "#ef4444" },
+  ];
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto rounded-lg border border-border bg-muted/25">
+      {/* Order Block Zone Box */}
+      <rect
+        x={14}
+        y={zTop}
+        width={w - 86}
+        height={zH}
+        fill={isBull ? "rgba(16,185,129,0.18)" : "rgba(239,68,68,0.18)"}
+        stroke={isBull ? "rgba(16,185,129,0.55)" : "rgba(239,68,68,0.55)"}
+        strokeWidth="1"
+      />
+      <text
+        x={18}
+        y={Math.max(14, zTop - 3)}
+        fontSize="11"
+        fontFamily="monospace"
+        fontWeight="bold"
+        fill={isBull ? "#10b981" : "#ef4444"}
+      >
+        OB ZONE {item.ob_status}
+      </text>
+
+      {levels.map((lv) => {
+        const y = yOf(lv.val);
+        return (
+          <g key={lv.label}>
+            <line
+              x1={14}
+              y1={y}
+              x2={w - 72}
+              y2={y}
+              stroke={lv.col}
+              strokeOpacity="0.45"
+              strokeDasharray="4 3"
+              strokeWidth="1"
+            />
+            <text
+              x={w - 66}
+              y={y + 3}
+              fontSize="10"
+              fontFamily="monospace"
+              fill={lv.col}
+            >
+              {lv.label} {lv.val.toFixed(0)}
+            </text>
+          </g>
+        );
+      })}
+
+      <path
+        d={path}
+        fill="none"
+        stroke={isBull ? "#10b981" : "#ef4444"}
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockFlowViewProps) {
+  const effectiveMarket: "IN" | "US" = marketScope === "US" ? "US" : "IN";
+  const [timeframe, setTimeframe] = useState<"5m" | "15m" | "1d">("5m");
+  const [search, setSearch] = useState("");
+  const [selectedSector, setSelectedSector] = useState<string>("ALL");
+  const [data, setData] = useState<OrderBlockBoardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedItem, setSelectedItem] = useState<OrderBlockItem | null>(null);
+
+  const loadBoard = useCallback(
+    async (isInitial: boolean) => {
+      if (isInitial) setLoading(true);
+      else setRefreshing(true);
+      setError(null);
+      try {
+        const res = await fetchMarketOrderBlocks(effectiveMarket, timeframe);
+        setData(res);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to load Order Block flow data.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [effectiveMarket, timeframe]
+  );
+
+  useEffect(() => {
+    void loadBoard(true);
+    const timer = setInterval(() => {
+      void loadBoard(false);
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [loadBoard]);
+
+  const filteredItems = useMemo(() => {
+    const items = data?.items ?? [];
+    const q = search.trim().toUpperCase();
+    return items.filter((item) => {
+      if (selectedSector !== "ALL" && item.sector !== selectedSector) return false;
+      if (q && !item.symbol.toUpperCase().includes(q) && !item.company_name.toUpperCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, search, selectedSector]);
+
+  const bullItems = useMemo(() => filteredItems.filter((i) => i.bias === "BULL"), [filteredItems]);
+  const bearItems = useMemo(() => filteredItems.filter((i) => i.bias === "BEAR"), [filteredItems]);
+  const topBull = useMemo(() => bullItems.slice(0, 3), [bullItems]);
+  const topBear = useMemo(() => bearItems.slice(0, 3), [bearItems]);
+
+  const activeHoverItem = useMemo(
+    () => filteredItems.find((i) => i.instrument_id === hoveredId) ?? null,
+    [filteredItems, hoveredId]
+  );
+
+  const summary = data?.summary;
+
+  return (
+    <div className="space-y-4">
+      {/* Header + Market-Wide Buyer vs Seller Bar */}
+      <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Layers className="h-5 w-5 text-accent" />
+              <h1 className="text-lg font-bold tracking-tight">
+                Order Block &amp; Buyer / Seller Flow Board
+              </h1>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                <ShieldCheck className="h-3 w-3" />
+                SIGNALS-ONLY
+              </span>
+              {summary && (
+                <span
+                  className={cn(
+                    "px-2 py-0.5 rounded-full text-[10px] font-mono font-bold",
+                    summary.market_buy_pct >= 52
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                      : summary.market_sell_pct >= 52
+                        ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  )}
+                >
+                  {summary.sentiment_label}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Live AngelOne Order Book Buyers vs Sellers, Futures OI Build-Up, VWAP &amp; Smart-Money Order Block zones across NSE stocks.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search stock..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-border bg-background text-xs outline-none focus:border-accent w-44"
+              />
+            </div>
+
+            <select
+              value={selectedSector}
+              onChange={(e) => setSelectedSector(e.target.value)}
+              className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
+            >
+              <option value="ALL">All Sectors</option>
+              {(data?.sectors ?? []).map((s) => (
+                <option key={s.sector} value={s.sector}>
+                  {s.sector} ({s.bullish_count}B / {s.bearish_count}S)
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+              {(["5m", "15m", "1d"] as const).map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setTimeframe(tf)}
+                  className={cn(
+                    "px-2.5 py-1 rounded uppercase font-semibold transition-colors",
+                    timeframe === tf
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadBoard(false)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-muted transition-colors"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Aggregate Buyers vs Sellers Ratio Progress Bar */}
+        {summary && (
+          <div className="pt-2 border-t border-border/60 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between text-xs font-mono tabular-nums gap-2">
+              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                TOTAL BUYERS: {formatQtyCompact(summary.total_buy_qty)} ({summary.market_buy_pct}%) • {summary.bullish_count} Bullish
+              </span>
+              <span className="text-red-600 dark:text-red-400 font-semibold">
+                {summary.bearish_count} Bearish • TOTAL SELLERS: {formatQtyCompact(summary.total_sell_qty)} ({summary.market_sell_pct}%)
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full overflow-hidden bg-red-500/30 flex border border-border/50">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${summary.market_buy_pct}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-xs text-red-600 dark:text-red-400">
+          {error}
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="rounded-xl border border-border bg-card p-12 text-center text-xs text-muted-foreground animate-pulse">
+          Loading live Buyer vs Seller order flow &amp; Order Block zones...
+        </div>
+      ) : (
+        /* 3-Stage OrderBlock Workspace */
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          {/* LEFT STAGE (3 cols): Live Mirror Buyer/Seller Flow Map + Sector Breakdown */}
+          <div className="xl:col-span-3 space-y-4">
+            <section className="rounded-xl border border-border bg-card p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <h2 className="font-semibold flex items-center gap-1.5">
+                  <Activity className="h-3.5 w-3.5 text-accent" />
+                  Market Divergence Flow
+                </h2>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  {activeHoverItem ? activeHoverItem.symbol : "Hover stock"}
+                </span>
+              </div>
+
+              <svg viewBox="0 0 320 340" className="w-full h-auto rounded-lg border border-border bg-muted/20">
+                {/* Mirror Center Zero Line */}
+                <line x1="12" y1="170" x2="308" y2="170" stroke="currentColor" strokeOpacity="0.2" strokeDasharray="4 4" />
+                <text x="16" y="20" fontSize="11" fontFamily="monospace" fontWeight="bold" fill="#10b981">
+                  ▲ BULLISH BUYERS ({bullItems.length})
+                </text>
+                <text x="16" y="330" fontSize="11" fontFamily="monospace" fontWeight="bold" fill="#ef4444">
+                  ▼ BEARISH SELLERS ({bearItems.length})
+                </text>
+
+                {filteredItems.map((item, idx) => {
+                  const series = item.flow_series.length >= 2 ? item.flow_series : [0, 0];
+                  const isBull = item.bias === "BULL";
+                  const isHovered = hoveredId === item.instrument_id;
+                  const targetBandY = isBull
+                    ? 36 + ((idx % Math.max(1, bullItems.length)) / Math.max(1, bullItems.length)) * 115
+                    : 188 + ((idx % Math.max(1, bearItems.length)) / Math.max(1, bearItems.length)) * 115;
+
+                  const pts = series.map((v, i) => {
+                    const t = i / Math.max(1, series.length - 1);
+                    const x = 14 + t * 290;
+                    const clamped = Math.max(-5, Math.min(5, v));
+                    const waveY = 170 - clamped * 16;
+                    const y = 170 * (1 - t) + targetBandY * t + (waveY - 170) * 0.28 * (1 - t);
+                    return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${Math.max(28, Math.min(314, y)).toFixed(1)}`;
+                  });
+
+                  return (
+                    <g
+                      key={item.instrument_id}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredId(item.instrument_id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => setSelectedItem(item)}
+                    >
+                      <path
+                        d={pts.join(" ")}
+                        fill="none"
+                        stroke={isBull ? "#10b981" : "#ef4444"}
+                        strokeOpacity={hoveredId ? (isHovered ? 1 : 0.16) : 0.45}
+                        strokeWidth={isHovered ? 2.6 : 1.2}
+                      />
+                      <circle
+                        cx={304}
+                        cy={Math.max(28, Math.min(314, targetBandY))}
+                        r={isHovered ? 4 : 2.2}
+                        fill={isBull ? "#10b981" : "#ef4444"}
+                        opacity={hoveredId ? (isHovered ? 1 : 0.25) : 0.8}
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {/* Sector Buyer/Seller Breadth List */}
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-mono text-muted-foreground uppercase">
+                  Sector Imbalance (Click to Filter)
+                </div>
+                {(data?.sectors ?? []).map((sec) => (
+                  <button
+                    key={sec.sector}
+                    type="button"
+                    onClick={() =>
+                      setSelectedSector((prev) => (prev === sec.sector ? "ALL" : sec.sector))
+                    }
+                    className={cn(
+                      "w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors flex items-center justify-between font-mono",
+                      selectedSector === sec.sector
+                        ? "border-accent bg-accent/10"
+                        : "border-border/70 bg-background/60 hover:bg-muted/50"
+                    )}
+                  >
+                    <span className="font-sans font-medium">{sec.sector}</span>
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        sec.buy_pct >= 50
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-red-600 dark:text-red-400"
+                      )}
+                    >
+                      {sec.buy_pct}% Buy ({sec.bullish_count}B/{sec.bearish_count}S)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* CENTER STAGE (5 cols): Categorized Stock Cards (Bullish Long Build-Up vs Bearish Short Build-Up) */}
+          <div className="xl:col-span-5 space-y-4">
+            {/* Bullish Cluster */}
+            <section className="rounded-xl border border-emerald-500/30 bg-card p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  <TrendingUp className="h-4 w-4" />
+                  Bullish Flow • Long Build-Up ({bullItems.length})
+                </h2>
+                <span className="text-[10px] font-mono text-muted-foreground">Click any card for OB levels</span>
+              </div>
+              {bullItems.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4 text-center">No bullish stocks match filter.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {bullItems.map((item) => (
+                    <div
+                      key={item.instrument_id}
+                      onMouseEnter={() => setHoveredId(item.instrument_id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => setSelectedItem(item)}
+                      className={cn(
+                        "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
+                        hoveredId === item.instrument_id
+                          ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                          : "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/60"
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold flex items-center gap-1.5">
+                            <span>{item.symbol}</span>
+                            <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                              #{item.rank}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
+                            {item.buildup_type}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                          <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                            +{item.change_pct}%
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Buyers vs Sellers Split Bar */}
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[10px] tabular-nums">
+                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
+                          </span>
+                          <span className="text-red-600 dark:text-red-400">
+                            S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
+                          <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span>VWAP ₹{item.vwap}</span>
+                        <span>OB: {item.ob_status}</span>
+                        <span>Conv {item.conviction_score}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Bearish Cluster */}
+            <section className="rounded-xl border border-red-500/30 bg-card p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                  <TrendingDown className="h-4 w-4" />
+                  Bearish Flow • Short Build-Up ({bearItems.length})
+                </h2>
+                <span className="text-[10px] font-mono text-muted-foreground">Click any card for OB levels</span>
+              </div>
+              {bearItems.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4 text-center">No bearish stocks match filter.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {bearItems.map((item) => (
+                    <div
+                      key={item.instrument_id}
+                      onMouseEnter={() => setHoveredId(item.instrument_id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => setSelectedItem(item)}
+                      className={cn(
+                        "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
+                        hoveredId === item.instrument_id
+                          ? "border-red-500 bg-red-500/10 shadow-sm"
+                          : "border-red-500/25 bg-red-500/5 hover:border-red-500/60"
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold flex items-center gap-1.5">
+                            <span>{item.symbol}</span>
+                            <span className="text-[10px] px-1 py-0.5 rounded bg-red-500/15 text-red-600 dark:text-red-400">
+                              #{item.rank}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
+                            {item.buildup_type}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                          <div className="text-[10px] text-red-600 dark:text-red-400 font-semibold">
+                            {item.change_pct}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[10px] tabular-nums">
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
+                          </span>
+                          <span className="text-red-600 dark:text-red-400 font-semibold">
+                            S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
+                          <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span>VWAP ₹{item.vwap}</span>
+                        <span>OB: {item.ob_status}</span>
+                        <span>Conv {item.conviction_score}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* RIGHT STAGE (4 cols): Top High-Conviction Spotlight Cards (TOP BULL + TOP BEAR) */}
+          <div className="xl:col-span-4 space-y-3">
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-muted-foreground px-1">
+              Top High-Conviction Setups (Order Block + S/R + R:R)
+            </h2>
+
+            {[...topBull, ...topBear].map((item) => {
+              const isBull = item.bias === "BULL";
+              return (
+                <div
+                  key={`spot-${item.instrument_id}`}
+                  onMouseEnter={() => setHoveredId(item.instrument_id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  onClick={() => setSelectedItem(item)}
+                  className={cn(
+                    "rounded-xl border p-3.5 cursor-pointer transition-all space-y-2.5 font-mono bg-card",
+                    isBull
+                      ? "border-emerald-500/35 hover:border-emerald-500"
+                      : "border-red-500/35 hover:border-red-500"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[11px] font-bold inline-flex items-center gap-1",
+                          isBull
+                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                            : "bg-red-500/20 text-red-600 dark:text-red-400"
+                        )}
+                      >
+                        {isBull ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
+                        {item.bias}
+                      </span>
+                      <div>
+                        <div className="text-sm font-bold">{item.canonical_code}</div>
+                        <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
+                      </div>
+                    </div>
+
+                    <div className="text-right tabular-nums">
+                      <div className="text-sm font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                      <div
+                        className={cn(
+                          "text-[11px] font-semibold",
+                          Number(item.change_pct) >= 0
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-red-600 dark:text-red-400"
+                        )}
+                      >
+                        {Number(item.change_pct) >= 0 ? "+" : ""}
+                        {item.change_pct}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <MiniOrderBlockSparkline
+                    points={item.sparkline}
+                    isBull={isBull}
+                    obLow={Number(item.ob_zone_low)}
+                    obHigh={Number(item.ob_zone_high)}
+                    r1={Number(item.r1)}
+                    s1={Number(item.s1)}
+                  />
+
+                  <div className="grid grid-cols-5 gap-1.5 text-[10px] tabular-nums">
+                    <div className="rounded bg-muted/50 p-1.5">
+                      <div className="text-muted-foreground">S1</div>
+                      <div className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</div>
+                    </div>
+                    <div className="rounded bg-muted/50 p-1.5 col-span-2">
+                      <div className="text-muted-foreground">OB ZONE</div>
+                      <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
+                    </div>
+                    <div className="rounded bg-muted/50 p-1.5">
+                      <div className="text-muted-foreground">R1 / R2</div>
+                      <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</div>
+                    </div>
+                    <div className="rounded bg-muted/50 p-1.5">
+                      <div className="text-muted-foreground">R:R</div>
+                      <div className="font-bold text-accent">{item.rr_ratio}R</div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Full Unlocked Stock Order-Block & Depth Inspection Modal */}
+      {selectedItem && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-4 my-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg font-bold font-mono">{selectedItem.canonical_code}</h3>
+                  <span
+                    className={cn(
+                      "px-2 py-0.5 rounded text-xs font-mono font-bold",
+                      selectedItem.bias === "BULL"
+                        ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                        : "bg-red-500/20 text-red-600 dark:text-red-400"
+                    )}
+                  >
+                    {selectedItem.bias} • {selectedItem.buildup_type}
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-muted text-muted-foreground">
+                    Rank #{selectedItem.rank} • Conv {selectedItem.conviction_score}/100
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {selectedItem.company_name} • Sector: {selectedItem.sector}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedItem(null)}
+                className="p-1.5 rounded-lg border border-border hover:bg-muted"
+                aria-label="Close Order Block detail"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Key OrderBlock Metrics Matrix */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono tabular-nums">
+              <div className="rounded-lg border border-border p-2.5">
+                <div className="text-[10px] text-muted-foreground">LTP &amp; CHANGE</div>
+                <div className="font-bold text-sm mt-0.5">
+                  {formatCurrencyPrice(selectedItem.last_price, "INR")} ({selectedItem.change_pct}%)
+                </div>
+              </div>
+              <div className="rounded-lg border border-border p-2.5">
+                <div className="text-[10px] text-muted-foreground">BUYERS vs SELLERS</div>
+                <div className="font-bold text-sm mt-0.5 text-emerald-700 dark:text-emerald-400">
+                  {selectedItem.buy_pct}% B / {selectedItem.sell_pct}% S
+                </div>
+              </div>
+              <div className="rounded-lg border border-border p-2.5">
+                <div className="text-[10px] text-muted-foreground">VWAP / OB ZONE</div>
+                <div className="font-bold text-sm mt-0.5">
+                  ₹{selectedItem.vwap} • {selectedItem.ob_status}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border p-2.5">
+                <div className="text-[10px] text-muted-foreground">FUTURES OI / R:R</div>
+                <div className="font-bold text-sm mt-0.5">
+                  {selectedItem.futures_oi ? formatQtyCompact(selectedItem.futures_oi) : "Spot Flow"} • {selectedItem.rr_ratio}R
+                </div>
+              </div>
+            </div>
+
+            <DetailedOrderBlockSvg item={selectedItem} />
+
+            {/* Live 5-Level AngelOne Bid vs Ask Order Book Depth */}
+            {(selectedItem.depth_buy.length > 0 || selectedItem.depth_sell.length > 0) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono tabular-nums">
+                <div className="rounded-lg border border-emerald-500/25 p-2.5 space-y-1">
+                  <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                    Top 5 Bid Depth (Buyers: {formatQtyCompact(selectedItem.total_buy_qty)})
+                  </div>
+                  {selectedItem.depth_buy.map((b, i) => (
+                    <div key={i} className="flex justify-between text-[11px]">
+                      <span>₹{b.price}</span>
+                      <span>Qty {b.quantity.toLocaleString("en-IN")}</span>
+                      <span className="text-muted-foreground">{b.orders} ord</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="rounded-lg border border-red-500/25 p-2.5 space-y-1">
+                  <div className="text-[11px] font-bold text-red-600 dark:text-red-400">
+                    Top 5 Ask Depth (Sellers: {formatQtyCompact(selectedItem.total_sell_qty)})
+                  </div>
+                  {selectedItem.depth_sell.map((s, i) => (
+                    <div key={i} className="flex justify-between text-[11px]">
+                      <span>₹{s.price}</span>
+                      <span>Qty {s.quantity.toLocaleString("en-IN")}</span>
+                      <span className="text-muted-foreground">{s.orders} ord</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-lg bg-muted/40 border border-border p-3 text-xs flex flex-wrap items-center justify-between gap-3">
+              <span className="text-muted-foreground">{selectedItem.rule_summary}</span>
+              {onInspectSymbol && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sym = selectedItem.symbol;
+                    setSelectedItem(null);
+                    onInspectSymbol(sym);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-accent text-accent-foreground font-semibold hover:opacity-90"
+                >
+                  Open Full Candlestick &amp; EMA Chart
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -15,6 +15,7 @@ import {
 } from "@/components/views/NotificationsAndSettingsView";
 import { OverviewView } from "@/components/views/OverviewView";
 import { MarketOverviewView } from "@/components/views/MarketOverviewView";
+import { OrderBlockFlowView } from "@/components/views/OrderBlockFlowView";
 import { PerformanceView } from "@/components/views/PerformanceView";
 import { ScannerAndSignalsView } from "@/components/views/ScannerAndSignalsView";
 import { StockAnalysisView } from "@/components/views/StockAnalysisView";
@@ -346,6 +347,14 @@ export default function TradingIntelligenceDashboardPage() {
               scannerHits={scannerHits}
               signals={signals}
               onSelectSignal={setSelectedSignal}
+            />
+          ) : activeNav === "order-block" ? (
+            <OrderBlockFlowView
+              marketScope={marketScope}
+              onInspectSymbol={(sym) => {
+                setSelectedSymbol(sym);
+                setActiveNav("stock-analysis");
+              }}
             />
           ) : activeNav === "stock-analysis" ? (
             <StockAnalysisView marketScope={marketScope} initialSymbol={selectedSymbol} />

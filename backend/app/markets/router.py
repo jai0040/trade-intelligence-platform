@@ -23,6 +23,7 @@ from app.markets.service import (
     fetch_instrument_dossier,
     fetch_instrument_quote,
     fetch_market_indices,
+    fetch_market_order_blocks,
     search_instruments,
 )
 from data_providers.base import MarketDataProvider
@@ -155,3 +156,19 @@ def get_instrument_dossier_endpoint(
         signals_hub=getattr(request.app.state, "signals_hub", None),
     )
     return InstrumentDossierResponse(**payload)
+
+
+@router.get("/markets/{market_code}/order-blocks")
+def get_market_order_blocks_endpoint(
+    market_code: Literal["IN", "US"],
+    request: Request,
+    timeframe: Literal["5m", "15m", "1d"] = Query(default="5m"),
+    _auth: AuthContext = Depends(get_current_auth),
+) -> dict[str, object]:
+    """Return live Buyer/Seller Order Book depth, Futures OI Build-Up, and Order Block zones."""
+    return fetch_market_order_blocks(
+        MarketCode(market_code),
+        timeframe=timeframe,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+    )

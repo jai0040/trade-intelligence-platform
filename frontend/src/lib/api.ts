@@ -509,6 +509,97 @@ export const fetchInstrumentDossier = (instrumentId: string) =>
     `/api/v1/instruments/${encodeURIComponent(instrumentId)}/dossier`
   );
 
+export interface OrderBlockDepthLevel {
+  price: string;
+  quantity: number;
+  orders: number;
+}
+
+export interface OrderBlockItem {
+  rank: number;
+  instrument_id: string;
+  symbol: string;
+  canonical_code: string;
+  company_name: string;
+  sector: string;
+  currency: "INR" | "USD";
+  last_price: string;
+  prev_close: string;
+  change: string;
+  change_pct: string;
+  vwap: string;
+  volume: number;
+  total_buy_qty: number;
+  total_sell_qty: number;
+  buy_pct: number;
+  sell_pct: number;
+  buy_sell_ratio: number;
+  pressure_source: string;
+  futures_oi?: number | null;
+  futures_symbol?: string | null;
+  futures_pct_change?: string | null;
+  oi_source: string;
+  buildup_type: string;
+  bias: "BULL" | "BEAR";
+  conviction_score: number;
+  ob_type: string;
+  ob_zone_low: string;
+  ob_zone_high: string;
+  ob_status: string;
+  s1: string;
+  s2: string;
+  r1: string;
+  r2: string;
+  r3: string;
+  r4: string;
+  rr_ratio: string;
+  risk_pct: string;
+  rule_summary: string;
+  flow_series: number[];
+  sparkline: number[];
+  depth_buy: OrderBlockDepthLevel[];
+  depth_sell: OrderBlockDepthLevel[];
+  quote_timestamp_utc: string;
+  source_provider: string;
+}
+
+export interface OrderBlockSectorSummary {
+  sector: string;
+  bullish_count: number;
+  bearish_count: number;
+  buy_pct: number;
+  net_imbalance_pct: number;
+}
+
+export interface OrderBlockBoardResponse {
+  market_code: "IN" | "US";
+  timeframe: string;
+  source_provider: string;
+  generated_at_utc: string;
+  summary: {
+    total_stocks: number;
+    bullish_count: number;
+    bearish_count: number;
+    total_buy_qty: number;
+    total_sell_qty: number;
+    market_buy_pct: number;
+    market_sell_pct: number;
+    sentiment_label: string;
+  };
+  sectors: OrderBlockSectorSummary[];
+  top_bull: OrderBlockItem[];
+  top_bear: OrderBlockItem[];
+  items: OrderBlockItem[];
+}
+
+export const fetchMarketOrderBlocks = (
+  marketCode: "IN" | "US" = "IN",
+  timeframe: "5m" | "15m" | "1d" = "5m"
+) =>
+  apiFetch<OrderBlockBoardResponse>(
+    `/api/v1/markets/${marketCode}/order-blocks?timeframe=${timeframe}`
+  );
+
 // --- Scanner, Signals, News, Disclosures, Sizing, AI ---
 export const fetchScannerResults = (params: {
   market?: "ALL" | "IN" | "US";
