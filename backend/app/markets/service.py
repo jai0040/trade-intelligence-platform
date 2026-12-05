@@ -48,11 +48,108 @@ INDEX_SYMBOLS_BY_MARKET: dict[MarketCode, set[str]] = {
     MarketCode.US: {"SPY", "QQQ", "DIA"},
 }
 
+_SHARED_CACHE_LOCK = threading.Lock()
+_STATUS_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
+_INDICES_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
+_BARS_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
+_CALENDAR_OVERRIDES_CACHE: dict[Any, tuple[float, list[CalendarOverride]]] = {}
+_INFLIGHT_EVENTS: dict[Any, tuple[threading.Event, list[Any]]] = {}
+_SHARED_WORK_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mkt-svc")
+
+
+def _single_flight_cached(
+    cache: dict[Any, tuple[float, Any]],
+    key: Any,
+    *,
+    ttl_sec: float,
+    compute_fn: Any,
+    stale_ttl_sec: float = 0.0,
+    background_refresh: bool = False,
+) -> Any:
+    """Coalesce concurrent cache misses onto one compute call and optionally serve stale while refreshing."""
+    now_ts = time.time()
+    inflight: tuple[threading.Event, list[Any]] | None = None
+    is_leader = False
+
+    with _SHARED_CACHE_LOCK:
+        cached = cache.get(key)
+        if cached is not None:
+            age = now_ts - cached[0]
+            if age < ttl_sec:
+                return cached[1]
+            if background_refresh and age < stale_ttl_sec:
+                if key not in _INFLIGHT_EVENTS:
+                    ev_bg = threading.Event()
+                    box_bg: list[Any] = []
+                    _INFLIGHT_EVENTS[key] = (ev_bg, box_bg)
+
+                    def _bg_worker() -> None:
+                        try:
+                            fresh = compute_fn()
+                            with _SHARED_CACHE_LOCK:
+                                cache[key] = (time.time(), fresh)
+                                box_bg.append(("ok", fresh))
+                                _INFLIGHT_EVENTS.pop(key, None)
+                                ev_bg.set()
+                        except Exception as exc_bg:
+                            with _SHARED_CACHE_LOCK:
+                                box_bg.append(("err", exc_bg))
+                                _INFLIGHT_EVENTS.pop(key, None)
+                                ev_bg.set()
+
+                    _SHARED_WORK_EXECUTOR.submit(_bg_worker)
+                return cached[1]
+
+        existing = _INFLIGHT_EVENTS.get(key)
+        if existing is not None:
+            inflight = existing
+        else:
+            ev = threading.Event()
+            box: list[Any] = []
+            inflight = (ev, box)
+            _INFLIGHT_EVENTS[key] = inflight
+            is_leader = True
+
+    if not is_leader:
+        inflight[0].wait(timeout=25.0)
+        if inflight[1]:
+            status, payload = inflight[1][0]
+            if status == "ok":
+                return payload
+            raise payload
+        with _SHARED_CACHE_LOCK:
+            cached_fallback = cache.get(key)
+            if cached_fallback is not None:
+                return cached_fallback[1]
+
+    ev_leader, box_leader = inflight
+    try:
+        result = compute_fn()
+    except Exception as exc:
+        with _SHARED_CACHE_LOCK:
+            box_leader.append(("err", exc))
+            _INFLIGHT_EVENTS.pop(key, None)
+            ev_leader.set()
+        raise
+
+    with _SHARED_CACHE_LOCK:
+        cache[key] = (time.time(), result)
+        box_leader.append(("ok", result))
+        _INFLIGHT_EVENTS.pop(key, None)
+        ev_leader.set()
+    return result
+
 
 def load_calendar_overrides(db: DbSession | None) -> list[CalendarOverride]:
-    """Load DB market_calendar_overrides rows into domain CalendarOverride objects."""
+    """Load DB market_calendar_overrides rows into domain CalendarOverride objects (60s cached)."""
     if db is None:
         return []
+    bind_key = id(db.get_bind())
+    now_ts = time.time()
+    with _SHARED_CACHE_LOCK:
+        cached = _CALENDAR_OVERRIDES_CACHE.get(bind_key)
+        if cached and (now_ts - cached[0]) < 60.0:
+            return cached[1]
     try:
         rows = db.execute(
             select(MarketCalendarOverride, DbExchange.code).join(
@@ -78,6 +175,8 @@ def load_calendar_overrides(db: DbSession | None) -> list[CalendarOverride]:
                 close_local=ov.close_local,
             )
         )
+    with _SHARED_CACHE_LOCK:
+        _CALENDAR_OVERRIDES_CACHE[bind_key] = (now_ts, overrides)
     return overrides
 
 
@@ -131,43 +230,59 @@ def build_all_market_statuses(
     db: DbSession | None = None,
     now_utc: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    now = now_utc or datetime.now(timezone.utc)
-    overrides = load_calendar_overrides(db)
-    results: list[dict[str, Any]] = []
+    def _compute(target_now: datetime) -> list[dict[str, Any]]:
+        overrides = load_calendar_overrides(db)
+        results: list[dict[str, Any]] = []
 
-    for market_code in (MarketCode.IN, MarketCode.US):
-        adapter = get_market_adapter(market_code)
-        provider = providers[market_code]
-        freshness = _probe_market_freshness(
-            provider, market_code, monitor=monitor, settings=settings, now_utc=now
-        )
-        local_dt = now.astimezone(adapter.local_timezone())
-        for exchange in adapter.supported_exchanges:
-            is_open, phase, session, next_open = adapter.get_live_session_phase(
-                exchange, now, overrides=overrides
+        for market_code in (MarketCode.IN, MarketCode.US):
+            adapter = get_market_adapter(market_code)
+            provider = providers[market_code]
+            freshness = _probe_market_freshness(
+                provider, market_code, monitor=monitor, settings=settings, now_utc=target_now
             )
-            results.append(
-                {
-                    "market_code": market_code.value,
-                    "exchange_code": exchange.value,
-                    "is_open": is_open,
-                    "session_phase": phase.value,
-                    "timezone": adapter.timezone_name,
-                    "local_time": local_dt.isoformat(),
-                    "next_open_utc": next_open,
-                    "session_reason": session.reason,
-                    "session_5m_bars": session.session_5m_bars,
-                    "data_freshness": {
-                        "provider": freshness.provider,
-                        "status": freshness.status.value,
-                        "last_quote_utc": freshness.last_quote_utc,
-                        "delay_seconds": freshness.delay_seconds,
-                        "is_stale": freshness.is_stale,
-                        "stale_reason": freshness.stale_reason,
-                    },
-                }
-            )
-    return results
+            local_dt = target_now.astimezone(adapter.local_timezone())
+            for exchange in adapter.supported_exchanges:
+                is_open, phase, session, next_open = adapter.get_live_session_phase(
+                    exchange, target_now, overrides=overrides
+                )
+                results.append(
+                    {
+                        "market_code": market_code.value,
+                        "exchange_code": exchange.value,
+                        "is_open": is_open,
+                        "session_phase": phase.value,
+                        "timezone": adapter.timezone_name,
+                        "local_time": local_dt.isoformat(),
+                        "next_open_utc": next_open,
+                        "session_reason": session.reason,
+                        "session_5m_bars": session.session_5m_bars,
+                        "data_freshness": {
+                            "provider": freshness.provider,
+                            "status": freshness.status.value,
+                            "last_quote_utc": freshness.last_quote_utc,
+                            "delay_seconds": freshness.delay_seconds,
+                            "is_stale": freshness.is_stale,
+                            "stale_reason": freshness.stale_reason,
+                        },
+                    }
+                )
+        return results
+
+    if now_utc is not None:
+        return _compute(now_utc)
+
+    cache_key = (
+        "status",
+        tuple(sorted((m.value, p.provider_code, id(p)) for m, p in providers.items())),
+    )
+    return _single_flight_cached(
+        _STATUS_RESPONSE_CACHE,
+        cache_key,
+        ttl_sec=10.0,
+        stale_ttl_sec=60.0,
+        background_refresh=True,
+        compute_fn=lambda: _compute(datetime.now(timezone.utc)),
+    )
 
 
 def fetch_market_indices(
@@ -178,65 +293,82 @@ def fetch_market_indices(
     settings: Settings,
     now_utc: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    now = now_utc or datetime.now(timezone.utc)
     provider = providers[market_code]
-    t0 = time.perf_counter()
-    try:
-        universe = provider.get_universe(market_code)
-        target_symbols = INDEX_SYMBOLS_BY_MARKET[market_code]
-        benchmarks = [
-            inst
-            for inst in universe
-            if inst.symbol in target_symbols or inst.asset_type == AssetType.INDEX.value
-        ]
-        quotes = provider.get_quotes(benchmarks, as_of_utc=now)
-        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
-        monitor.record_success(
-            provider.provider_code, market_code.value, latency_ms=latency_ms, now_utc=now
-        )
-    except ProviderUnavailableError as exc:
-        monitor.record_failure(
-            provider.provider_code, market_code.value, error_message=exc.reason, now_utc=now
-        )
-        raise APIError(
-            status_code=503,
-            code="PROVIDER_UNAVAILABLE",
-            message="Market data provider is currently unavailable. Data Unavailable.",
-            details={"provider": provider.provider_code, "market_code": market_code.value},
-        ) from exc
 
-    snapshots: list[dict[str, Any]] = []
-    for inst in benchmarks:
-        quote = quotes.get(inst.instrument_id)
-        if quote is None:
-            continue
-        freshness = evaluate_quote_freshness(
-            quote,
-            provider_code=provider.provider_code,
-            now_utc=now,
-            max_age_seconds=settings.quote_stale_threshold_seconds,
-        )
-        snapshots.append(
-            {
-                "instrument_id": inst.instrument_id,
-                "market_code": inst.market_code.value,
-                "exchange_code": inst.exchange_code.value,
-                "symbol": inst.symbol,
-                "canonical_code": inst.canonical_code,
-                "company_name": inst.company_name,
-                "currency": inst.currency,
-                "last_price": quote.last_price,
-                "prev_close": quote.prev_close,
-                "change": quote.change,
-                "change_pct": quote.change_pct.quantize(Decimal("0.01")),
-                "quote_timestamp_utc": quote.quote_timestamp_utc,
-                "source_provider": quote.source_provider,
-                "is_delayed": quote.is_delayed,
-                "delay_seconds": freshness.delay_seconds,
-                "is_stale": freshness.is_stale,
-            }
-        )
-    return snapshots
+    def _compute(target_now: datetime) -> list[dict[str, Any]]:
+        t0 = time.perf_counter()
+        try:
+            universe = provider.get_universe(market_code)
+            target_symbols = INDEX_SYMBOLS_BY_MARKET[market_code]
+            benchmarks = [
+                inst
+                for inst in universe
+                if inst.symbol in target_symbols or inst.asset_type == AssetType.INDEX.value
+            ]
+            quotes = provider.get_quotes(benchmarks, as_of_utc=target_now)
+            latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            monitor.record_success(
+                provider.provider_code, market_code.value, latency_ms=latency_ms, now_utc=target_now
+            )
+        except ProviderUnavailableError as exc:
+            monitor.record_failure(
+                provider.provider_code, market_code.value, error_message=exc.reason, now_utc=target_now
+            )
+            raise APIError(
+                status_code=503,
+                code="PROVIDER_UNAVAILABLE",
+                message="Market data provider is currently unavailable. Data Unavailable.",
+                details={"provider": provider.provider_code, "market_code": market_code.value},
+            ) from exc
+
+        snapshots: list[dict[str, Any]] = []
+        for inst in benchmarks:
+            quote = quotes.get(inst.instrument_id)
+            if quote is None:
+                continue
+            freshness = evaluate_quote_freshness(
+                quote,
+                provider_code=provider.provider_code,
+                now_utc=target_now,
+                max_age_seconds=settings.quote_stale_threshold_seconds,
+            )
+            snapshots.append(
+                {
+                    "instrument_id": inst.instrument_id,
+                    "market_code": inst.market_code.value,
+                    "exchange_code": inst.exchange_code.value,
+                    "symbol": inst.symbol,
+                    "canonical_code": inst.canonical_code,
+                    "company_name": inst.company_name,
+                    "currency": inst.currency,
+                    "last_price": quote.last_price,
+                    "prev_close": quote.prev_close,
+                    "change": quote.change,
+                    "change_pct": quote.change_pct.quantize(Decimal("0.01")),
+                    "quote_timestamp_utc": quote.quote_timestamp_utc,
+                    "source_provider": quote.source_provider,
+                    "is_delayed": quote.is_delayed,
+                    "delay_seconds": freshness.delay_seconds,
+                    "is_stale": freshness.is_stale,
+                }
+            )
+        return snapshots
+
+    if now_utc is not None:
+        return _compute(now_utc)
+
+    adapter = get_market_adapter(market_code)
+    live_now = datetime.now(timezone.utc)
+    is_open = bool(adapter.get_live_session_phase(adapter.supported_exchanges[0], live_now)[0])
+    cache_key = ("indices", market_code.value, provider.provider_code, id(provider))
+    return _single_flight_cached(
+        _INDICES_RESPONSE_CACHE,
+        cache_key,
+        ttl_sec=5.0 if is_open else 25.0,
+        stale_ttl_sec=120.0,
+        background_refresh=True,
+        compute_fn=lambda: _compute(datetime.now(timezone.utc)),
+    )
 
 
 def search_instruments(
@@ -505,140 +637,157 @@ def fetch_instrument_bars(
     settings: Settings,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    now = now_utc or datetime.now(timezone.utc)
     target, provider = _resolve_target_instrument(instrument_id, providers)
 
-    lookback_days = (
-        365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (14 if timeframe in {"5m", "10m", "15m"} else 7))
-    )
-    start_utc = now - timedelta(days=lookback_days)
-    t0 = time.perf_counter()
-    try:
-        raw_bars = provider.get_bars(target, timeframe, start_utc, now)
-        quotes = provider.get_quotes([target], as_of_utc=now)
-        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
-        monitor.record_success(
-            provider.provider_code, target.market_code.value, latency_ms=latency_ms, now_utc=now
+    def _compute(now: datetime) -> dict[str, Any]:
+        lookback_days = (
+            365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (14 if timeframe in {"5m", "10m", "15m"} else 7))
         )
-    except ProviderUnavailableError as exc:
-        monitor.record_failure(
-            provider.provider_code, target.market_code.value, error_message=exc.reason, now_utc=now
-        )
-        raise APIError(
-            status_code=503,
-            code="PROVIDER_UNAVAILABLE",
-            message="Market data provider is currently unavailable. Data Unavailable.",
-            details={"provider": provider.provider_code},
-        ) from exc
+        start_utc = now - timedelta(days=lookback_days)
+        t0 = time.perf_counter()
+        try:
+            raw_bars = provider.get_bars(target, timeframe, start_utc, now)
+            quotes = provider.get_quotes([target], as_of_utc=now)
+            latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            monitor.record_success(
+                provider.provider_code, target.market_code.value, latency_ms=latency_ms, now_utc=now
+            )
+        except ProviderUnavailableError as exc:
+            monitor.record_failure(
+                provider.provider_code, target.market_code.value, error_message=exc.reason, now_utc=now
+            )
+            raise APIError(
+                status_code=503,
+                code="PROVIDER_UNAVAILABLE",
+                message="Market data provider is currently unavailable. Data Unavailable.",
+                details={"provider": provider.provider_code},
+            ) from exc
 
-    # Include completed bars + any active forming intraday bar, then overlay live quote LTP
-    ordered_bars = sorted(raw_bars, key=lambda b: b.bar_start_utc)
-    chart_bars = [
-        {
-            "bar_start_utc": b.bar_start_utc,
-            "bar_end_utc": b.bar_end_utc,
-            "open": b.open,
-            "high": b.high,
-            "low": b.low,
-            "close": b.close,
-            "volume": b.volume,
-            "is_complete": b.bar_end_utc <= now,
-        }
-        for b in ordered_bars
-        if b.bar_start_utc <= now
-    ][-limit:]
+        # Include completed bars + any active forming intraday bar, then overlay live quote LTP
+        ordered_bars = sorted(raw_bars, key=lambda b: b.bar_start_utc)
+        chart_bars = [
+            {
+                "bar_start_utc": b.bar_start_utc,
+                "bar_end_utc": b.bar_end_utc,
+                "open": b.open,
+                "high": b.high,
+                "low": b.low,
+                "close": b.close,
+                "volume": b.volume,
+                "is_complete": b.bar_end_utc <= now,
+            }
+            for b in ordered_bars
+            if b.bar_start_utc <= now
+        ][-limit:]
 
-    q = quotes.get(target.instrument_id)
-    if q is not None and q.last_price > Decimal("0") and timeframe != "1d":
-        step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
-        adapter = get_market_adapter(target.market_code)
-        is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
-            target.exchange_code, now
-        )
-        if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
-            last_bar = chart_bars[-1]
-            last_bar["close"] = q.last_price
-            last_bar["high"] = max(last_bar["high"], q.last_price)
-            last_bar["low"] = min(last_bar["low"], q.last_price)
-            last_bar["is_complete"] = False
-        elif is_market_open:
-            tz = adapter.local_timezone()
-            now_local = now.astimezone(tz)
-            sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
-            now_min = now_local.hour * 60 + now_local.minute
-            if now_min >= sess_open_min:
-                bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
-                bucket_start_local = now_local.replace(
-                    hour=(sess_open_min + bucket_offset) // 60,
-                    minute=(sess_open_min + bucket_offset) % 60,
-                    second=0,
-                    microsecond=0,
-                )
-                bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
-                bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
-                if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
-                    prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
-                    chart_bars.append(
-                        {
-                            "bar_start_utc": bucket_start_utc,
-                            "bar_end_utc": bucket_end_utc,
-                            "open": prev_close_bar,
-                            "high": max(prev_close_bar, q.last_price),
-                            "low": min(prev_close_bar, q.last_price),
-                            "close": q.last_price,
-                            "volume": 0,
-                            "is_complete": False,
-                        }
+        q = quotes.get(target.instrument_id)
+        if q is not None and q.last_price > Decimal("0") and timeframe != "1d":
+            step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
+            adapter = get_market_adapter(target.market_code)
+            is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
+                target.exchange_code, now
+            )
+            if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
+                last_bar = chart_bars[-1]
+                last_bar["close"] = q.last_price
+                last_bar["high"] = max(last_bar["high"], q.last_price)
+                last_bar["low"] = min(last_bar["low"], q.last_price)
+                last_bar["is_complete"] = False
+            elif is_market_open:
+                tz = adapter.local_timezone()
+                now_local = now.astimezone(tz)
+                sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
+                now_min = now_local.hour * 60 + now_local.minute
+                if now_min >= sess_open_min:
+                    bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
+                    bucket_start_local = now_local.replace(
+                        hour=(sess_open_min + bucket_offset) // 60,
+                        minute=(sess_open_min + bucket_offset) % 60,
+                        second=0,
+                        microsecond=0,
                     )
-                    chart_bars = chart_bars[-limit:]
+                    bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
+                    bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
+                    if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
+                        prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
+                        chart_bars.append(
+                            {
+                                "bar_start_utc": bucket_start_utc,
+                                "bar_end_utc": bucket_end_utc,
+                                "open": prev_close_bar,
+                                "high": max(prev_close_bar, q.last_price),
+                                "low": min(prev_close_bar, q.last_price),
+                                "close": q.last_price,
+                                "volume": 0,
+                                "is_complete": False,
+                            }
+                        )
+                        chart_bars = chart_bars[-limit:]
 
-    live_quote_payload: dict[str, Any] | None = None
-    if q is not None:
-        chg = q.last_price - q.prev_close
-        chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
-        live_quote_payload = {
-            "last_price": q.last_price,
-            "prev_close": q.prev_close,
-            "change": chg,
-            "change_pct": chg_pct.quantize(Decimal("0.01")),
-            "volume": q.volume,
-            "quote_timestamp_utc": q.quote_timestamp_utc,
+        live_quote_payload: dict[str, Any] | None = None
+        if q is not None:
+            chg = q.last_price - q.prev_close
+            chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
+            live_quote_payload = {
+                "last_price": q.last_price,
+                "prev_close": q.prev_close,
+                "change": chg,
+                "change_pct": chg_pct.quantize(Decimal("0.01")),
+                "volume": q.volume,
+                "quote_timestamp_utc": q.quote_timestamp_utc,
+            }
+
+        freshness = evaluate_quote_freshness(
+            q,
+            provider_code=provider.provider_code,
+            now_utc=now,
+            max_age_seconds=settings.quote_stale_threshold_seconds,
+        )
+        return {
+            "instrument": {
+                "instrument_id": target.instrument_id,
+                "market_code": target.market_code.value,
+                "exchange_code": target.exchange_code.value,
+                "symbol": target.symbol,
+                "canonical_code": target.canonical_code,
+                "company_name": target.company_name,
+                "asset_type": target.asset_type,
+                "currency": target.currency,
+                "tick_size": target.tick_size,
+                "lot_size": target.lot_size,
+                "sector": target.sector,
+            },
+            "timeframe": timeframe,
+            "source_provider": provider.provider_code,
+            "bar_count": len(chart_bars),
+            "data_freshness": {
+                "provider": freshness.provider,
+                "status": freshness.status.value,
+                "last_quote_utc": freshness.last_quote_utc,
+                "delay_seconds": freshness.delay_seconds,
+                "is_stale": freshness.is_stale,
+                "stale_reason": freshness.stale_reason,
+            },
+            "live_quote": live_quote_payload,
+            "bars": chart_bars,
         }
 
-    freshness = evaluate_quote_freshness(
-        q,
-        provider_code=provider.provider_code,
-        now_utc=now,
-        max_age_seconds=settings.quote_stale_threshold_seconds,
+    if now_utc is not None:
+        return _compute(now_utc)
+
+    adapter = get_market_adapter(target.market_code)
+    live_now = datetime.now(timezone.utc)
+    is_open = bool(adapter.get_live_session_phase(target.exchange_code, live_now)[0])
+    ttl = 120.0 if timeframe == "1d" else (5.0 if (is_open and timeframe == "1m") else (15.0 if is_open else 60.0))
+    cache_key = ("bars", provider.provider_code, id(provider), target.instrument_id, timeframe, limit)
+    return _single_flight_cached(
+        _BARS_RESPONSE_CACHE,
+        cache_key,
+        ttl_sec=ttl,
+        stale_ttl_sec=max(ttl * 4.0, 180.0),
+        background_refresh=True,
+        compute_fn=lambda: _compute(datetime.now(timezone.utc)),
     )
-    return {
-        "instrument": {
-            "instrument_id": target.instrument_id,
-            "market_code": target.market_code.value,
-            "exchange_code": target.exchange_code.value,
-            "symbol": target.symbol,
-            "canonical_code": target.canonical_code,
-            "company_name": target.company_name,
-            "asset_type": target.asset_type,
-            "currency": target.currency,
-            "tick_size": target.tick_size,
-            "lot_size": target.lot_size,
-            "sector": target.sector,
-        },
-        "timeframe": timeframe,
-        "source_provider": provider.provider_code,
-        "bar_count": len(chart_bars),
-        "data_freshness": {
-            "provider": freshness.provider,
-            "status": freshness.status.value,
-            "last_quote_utc": freshness.last_quote_utc,
-            "delay_seconds": freshness.delay_seconds,
-            "is_stale": freshness.is_stale,
-            "stale_reason": freshness.stale_reason,
-        },
-        "live_quote": live_quote_payload,
-        "bars": chart_bars,
-    }
 
 
 _DOSSIER_LOCK = threading.Lock()
@@ -756,16 +905,44 @@ def fetch_instrument_dossier(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Return full stock profile, 52W/multi-period performance, technicals, active signals & live news."""
-    now = now_utc or datetime.now(timezone.utc)
     target, provider = _resolve_target_instrument(instrument_id, providers)
+    if now_utc is not None:
+        return _build_instrument_dossier(
+            target=target,
+            provider=provider,
+            monitor=monitor,
+            settings=settings,
+            signals_hub=signals_hub,
+            now=now_utc,
+        )
 
-    dossier_key = (provider.provider_code, target.instrument_id)
-    now_ts = time.time()
-    with _DOSSIER_LOCK:
-        cached_dossier = _DOSSIER_RESULT_CACHE.get(dossier_key)
-        if cached_dossier and (now_ts - cached_dossier[0]) < 25.0:
-            return cached_dossier[1]
+    dossier_key = ("dossier", provider.provider_code, id(provider), target.instrument_id)
+    return _single_flight_cached(
+        _DOSSIER_RESULT_CACHE,
+        dossier_key,
+        ttl_sec=25.0,
+        stale_ttl_sec=180.0,
+        background_refresh=True,
+        compute_fn=lambda: _build_instrument_dossier(
+            target=target,
+            provider=provider,
+            monitor=monitor,
+            settings=settings,
+            signals_hub=signals_hub,
+            now=datetime.now(timezone.utc),
+        ),
+    )
 
+
+def _build_instrument_dossier(
+    *,
+    target: Instrument,
+    provider: MarketDataProvider,
+    monitor: ProviderHealthMonitor,
+    settings: Settings,
+    signals_hub: Any | None,
+    now: datetime,
+) -> dict[str, Any]:
     initial_news_q = target.company_name if "(NSE Equity)" not in target.company_name else target.symbol
 
     def _get_quote_safe() -> Any:
@@ -774,13 +951,12 @@ def fetch_instrument_dossier(
         except ProviderUnavailableError:
             return None
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        q_fut = pool.submit(_get_quote_safe)
-        yf_fut = pool.submit(_fetch_yahoo_1y_chart, target.symbol, target.exchange_code)
-        news_fut = pool.submit(_fetch_stock_news_rss, initial_news_q, target.market_code)
-        q = q_fut.result()
-        yf_data = yf_fut.result()
-        news_items = news_fut.result()
+    q_fut = _SHARED_WORK_EXECUTOR.submit(_get_quote_safe)
+    yf_fut = _SHARED_WORK_EXECUTOR.submit(_fetch_yahoo_1y_chart, target.symbol, target.exchange_code)
+    news_fut = _SHARED_WORK_EXECUTOR.submit(_fetch_stock_news_rss, initial_news_q, target.market_code)
+    q = q_fut.result()
+    yf_data = yf_fut.result()
+    news_items = news_fut.result()
     data_sources: list[str] = [provider.provider_code]
     closes: list[float] = []
     high_52w: float | None = None
@@ -1017,12 +1193,10 @@ def fetch_instrument_dossier(
         "active_signal_count": len(matching_signals),
         "latest_signal_summary": latest_sig_summary,
     }
-    with _DOSSIER_LOCK:
-        _DOSSIER_RESULT_CACHE[dossier_key] = (time.time(), result_doc)
     return result_doc
 
 
-_ORDER_BLOCK_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_ORDER_BLOCK_CACHE: dict[Any, tuple[float, dict[str, Any]]] = {}
 _ORDER_BLOCK_BARS_CACHE: dict[tuple[str, str, str], tuple[float, list[Any]]] = {}
 _ORDER_BLOCK_LOCK = threading.Lock()
 
@@ -1036,18 +1210,6 @@ def fetch_market_order_blocks(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Compute live Buyer/Seller Order Flow, Order Block Zones, S/R Levels & Build-Up across the universe."""
-    from domain.models import AssetType
-    from signal_engine.order_block import evaluate_instrument_order_flow
-
-    now = now_utc or datetime.now(timezone.utc)
-    now_ts = time.time()
-    cache_key = (market_code.value, timeframe)
-
-    with _ORDER_BLOCK_LOCK:
-        cached = _ORDER_BLOCK_CACHE.get(cache_key)
-        if cached and (now_ts - cached[0]) < 20.0:
-            return cached[1]
-
     provider = providers.get(market_code)
     if provider is None:
         raise APIError(
@@ -1055,6 +1217,49 @@ def fetch_market_order_blocks(
             code="PROVIDER_UNAVAILABLE",
             message=f"No market data provider configured for {market_code.value}.",
         )
+
+    if now_utc is not None:
+        return _build_market_order_blocks(
+            market_code,
+            timeframe=timeframe,
+            provider=provider,
+            monitor=monitor,
+            now=now_utc,
+        )
+
+    adapter = get_market_adapter(market_code)
+    live_now = datetime.now(timezone.utc)
+    is_open = bool(adapter.get_live_session_phase(adapter.supported_exchanges[0], live_now)[0])
+    ttl = 15.0 if is_open else 60.0
+    cache_key = ("ob", market_code.value, timeframe, provider.provider_code, id(provider))
+    return _single_flight_cached(
+        _ORDER_BLOCK_CACHE,
+        cache_key,
+        ttl_sec=ttl,
+        stale_ttl_sec=360.0,
+        background_refresh=True,
+        compute_fn=lambda: _build_market_order_blocks(
+            market_code,
+            timeframe=timeframe,
+            provider=provider,
+            monitor=monitor,
+            now=datetime.now(timezone.utc),
+        ),
+    )
+
+
+def _build_market_order_blocks(
+    market_code: MarketCode,
+    *,
+    timeframe: str,
+    provider: MarketDataProvider,
+    monitor: ProviderHealthMonitor,
+    now: datetime,
+) -> dict[str, Any]:
+    from domain.models import AssetType
+    from signal_engine.order_block import evaluate_instrument_order_flow
+
+    now_ts = time.time()
     equities = [
         inst
         for inst in provider.get_universe(market_code)
@@ -1189,7 +1394,5 @@ def fetch_market_order_blocks(
         "items": evaluated,
     }
 
-    with _ORDER_BLOCK_LOCK:
-        _ORDER_BLOCK_CACHE[cache_key] = (now_ts, payload)
     return payload
 

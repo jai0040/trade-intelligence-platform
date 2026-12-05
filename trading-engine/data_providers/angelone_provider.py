@@ -110,6 +110,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self._jwt_expires_at: float = 0.0
         self._lock = threading.Lock()
         self._quote_lock = threading.Lock()
+        self._nfo_lock = threading.Lock()
         self._bars_lock = threading.Lock()
         self._rate_lock = threading.Lock()
         self._catalog_lock = threading.Lock()
@@ -739,45 +740,56 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 nfo_needed.append((sym, str(fut_meta["tok"])))
 
         if nfo_needed:
-            try:
-                headers = self._get_auth_headers()
-                used_token = headers["Authorization"].removeprefix("Bearer ")
-                url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
-                tok_to_sym = {tok: sym for sym, tok in nfo_needed[:45]}
-                payload = {"mode": "FULL", "exchangeTokens": {"NFO": list(tok_to_sym.keys())}}
-                req = urllib.request.Request(
-                    url,
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers=headers,
-                    method="POST",
-                )
-                self._throttle_api(0.45)
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
-                if not res.get("status") and (
-                    res.get("errorCode") == "AG8001" or "token" in str(res.get("message", "")).lower()
-                ):
-                    used_token = self._refresh_jwt_if_stale(used_token)
-                    headers["Authorization"] = f"Bearer {used_token}"
-                    req = urllib.request.Request(
-                        url,
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers=headers,
-                        method="POST",
-                    )
-                    self._throttle_api(0.45)
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        res = json.loads(resp.read().decode("utf-8"))
-                data_field = res.get("data")
-                fetched = data_field.get("fetched", []) if isinstance(data_field, dict) else (data_field if isinstance(data_field, list) else [])
-                for row in fetched:
-                    tok = str(row.get("symbolToken") or "")
-                    sym = tok_to_sym.get(tok)
-                    if sym:
-                        self._nfo_quote_cache[sym] = (now_ts, row)
-                        nfo_data_by_sym[sym] = row
-            except Exception as exc:
-                logger.info("NFO Futures OI quote batch skipped (%s); using spot order book depth.", exc)
+            with self._nfo_lock:
+                still_needed: list[tuple[str, str]] = []
+                refresh_ts = time.time()
+                for sym, tok in nfo_needed:
+                    cached_nfo = self._nfo_quote_cache.get(sym)
+                    if cached_nfo and (refresh_ts - cached_nfo[0]) < 15.0:
+                        nfo_data_by_sym[sym] = cached_nfo[1]
+                    else:
+                        still_needed.append((sym, tok))
+
+                if still_needed:
+                    try:
+                        headers = self._get_auth_headers()
+                        used_token = headers["Authorization"].removeprefix("Bearer ")
+                        url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
+                        tok_to_sym = {tok: sym for sym, tok in still_needed[:45]}
+                        payload = {"mode": "FULL", "exchangeTokens": {"NFO": list(tok_to_sym.keys())}}
+                        req = urllib.request.Request(
+                            url,
+                            data=json.dumps(payload).encode("utf-8"),
+                            headers=headers,
+                            method="POST",
+                        )
+                        self._throttle_api(0.45)
+                        with urllib.request.urlopen(req, timeout=10) as resp:
+                            res = json.loads(resp.read().decode("utf-8"))
+                        if not res.get("status") and (
+                            res.get("errorCode") == "AG8001" or "token" in str(res.get("message", "")).lower()
+                        ):
+                            used_token = self._refresh_jwt_if_stale(used_token)
+                            headers["Authorization"] = f"Bearer {used_token}"
+                            req = urllib.request.Request(
+                                url,
+                                data=json.dumps(payload).encode("utf-8"),
+                                headers=headers,
+                                method="POST",
+                            )
+                            self._throttle_api(0.45)
+                            with urllib.request.urlopen(req, timeout=10) as resp:
+                                res = json.loads(resp.read().decode("utf-8"))
+                        data_field = res.get("data")
+                        fetched = data_field.get("fetched", []) if isinstance(data_field, dict) else (data_field if isinstance(data_field, list) else [])
+                        for row in fetched:
+                            tok = str(row.get("symbolToken") or "")
+                            sym = tok_to_sym.get(tok)
+                            if sym:
+                                self._nfo_quote_cache[sym] = (refresh_ts, row)
+                                nfo_data_by_sym[sym] = row
+                    except Exception as exc:
+                        logger.info("NFO Futures OI quote batch skipped (%s); using spot order book depth.", exc)
 
         result: dict[str, dict[str, Any]] = {}
         for inst in instruments:

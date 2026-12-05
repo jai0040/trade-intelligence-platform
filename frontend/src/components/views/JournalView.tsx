@@ -26,6 +26,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped, getSwrCached, invalidateSwrPrefix } from "@/lib/swrCache";
 
 const PRESET_EMOTIONS = [
   "FOLLOWED_PLAN",
@@ -39,14 +40,18 @@ const PRESET_EMOTIONS = [
 ];
 
 export function JournalView() {
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
-  const [stats, setStats] = useState<JournalStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   // Filter state
   const [sideFilter, setSideFilter] = useState<string>("");
   const [currencyFilter, setCurrencyFilter] = useState<string>("");
+  const journalKey = `journal:${sideFilter}:${currencyFilter}`;
+  const [entries, setEntries] = useState<JournalEntry[]>(
+    () => getSwrCached<{ items: JournalEntry[]; stats: JournalStats }>(journalKey)?.items ?? []
+  );
+  const [stats, setStats] = useState<JournalStats | null>(
+    () => getSwrCached<{ items: JournalEntry[]; stats: JournalStats }>(journalKey)?.stats ?? null
+  );
+  const [loading, setLoading] = useState(() => !getSwrCached(journalKey));
+  const [error, setError] = useState<string | null>(null);
 
   // New trade entry form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -70,19 +75,32 @@ export function JournalView() {
   const [closingTags, setClosingTags] = useState<string[]>([]);
   const [closingNotes, setClosingNotes] = useState("");
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (forceRefresh = false) => {
+    const cached = getSwrCached<{ items: JournalEntry[]; stats: JournalStats }>(journalKey);
+    if (cached) {
+      setEntries(cached.items);
+      setStats(cached.stats);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
-      const res = await fetchJournal({
-        side: sideFilter || undefined,
-        currency: currencyFilter || undefined,
-        limit: 100,
-      });
+      if (forceRefresh) invalidateSwrPrefix("journal:");
+      const res = await fetchSwrDeduped(
+        journalKey,
+        () =>
+          fetchJournal({
+            side: sideFilter || undefined,
+            currency: currencyFilter || undefined,
+            limit: 100,
+          }),
+        forceRefresh ? 0 : 10_000
+      );
       setEntries(res.items);
       setStats(res.stats);
       setError(null);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load journal");
+      if (!cached) setError(err instanceof Error ? err.message : "Failed to load journal");
     } finally {
       setLoading(false);
     }
@@ -142,7 +160,7 @@ export function JournalView() {
       setPlannedStop("");
       setPlannedTarget("");
       setNotes("");
-      await loadData();
+      await loadData(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to create entry");
     } finally {
@@ -161,7 +179,7 @@ export function JournalView() {
       });
       setClosingEntry(null);
       setExitPriceInput("");
-      await loadData();
+      await loadData(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to close trade");
     }
@@ -170,7 +188,7 @@ export function JournalView() {
   const handleDelete = async (id: string) => {
     try {
       await deleteJournalEntry(id);
-      await loadData();
+      await loadData(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to delete entry");
     }

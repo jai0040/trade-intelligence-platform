@@ -38,6 +38,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
 
 interface StockAnalysisViewProps {
   marketScope: MarketScope;
@@ -138,16 +139,28 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
   }, [effectiveScope, initialSymbol]);
 
   const loadBars = async (instId: string, isInitial: boolean, isCancelled: () => boolean) => {
-    if (isInitial) setLoading(true);
+    const barKey = `bars:${instId}:${timeframe}`;
+    const cachedBars = getSwrCached<{ bars: OHLCVBarItem[]; live_quote: LiveQuoteSnapshot | null }>(barKey);
+    if (cachedBars && isInitial) {
+      setBars(cachedBars.bars);
+      setLiveQuote(cachedBars.live_quote ?? null);
+      setLoading(false);
+      if (isSwrFresh(barKey, 8_000)) return;
+    }
+    if (isInitial && !cachedBars) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 380);
+      const res = await fetchSwrDeduped(
+        barKey,
+        () => fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 380),
+        isInitial ? 8_000 : 0
+      );
       if (!isCancelled()) {
         setBars(res.bars);
         setLiveQuote(res.live_quote ?? null);
       }
     } catch {
-      if (!isCancelled() && isInitial) {
+      if (!isCancelled() && isInitial && !cachedBars) {
         setBars([]);
       }
     } finally {
@@ -164,20 +177,30 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
     const id = selected.instrument_id;
     loadBars(id, true, () => cancelled);
 
-    setDossierLoading(true);
-    fetchInstrumentDossier(id)
-      .then((doc) => {
-        if (!cancelled) {
-          setDossier(doc);
-          if (doc.live_quote) setLiveQuote(doc.live_quote);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setDossier(null);
-      })
-      .finally(() => {
-        if (!cancelled) setDossierLoading(false);
-      });
+    const dossierKey = `dossier:${id}`;
+    const cachedDossier = getSwrCached<InstrumentDossierResponse>(dossierKey);
+    if (cachedDossier) {
+      setDossier(cachedDossier);
+      if (cachedDossier.live_quote) setLiveQuote(cachedDossier.live_quote);
+      setDossierLoading(false);
+    } else {
+      setDossierLoading(true);
+    }
+    if (!cachedDossier || !isSwrFresh(dossierKey, 20_000)) {
+      fetchSwrDeduped(dossierKey, () => fetchInstrumentDossier(id), 20_000)
+        .then((doc) => {
+          if (!cancelled) {
+            setDossier(doc);
+            if (doc.live_quote) setLiveQuote(doc.live_quote);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && !cachedDossier) setDossier(null);
+        })
+        .finally(() => {
+          if (!cancelled) setDossierLoading(false);
+        });
+    }
 
     const timer = setInterval(() => {
       loadBars(id, false, () => cancelled);

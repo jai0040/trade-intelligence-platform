@@ -491,7 +491,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main key={activeNav} className="mw-page-enter flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+        <main className="mw-page-enter flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>

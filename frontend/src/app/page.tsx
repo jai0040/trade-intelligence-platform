@@ -1,27 +1,67 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import dynamic from "next/dynamic";
 import { AppShell, type MarketScope, type NavSectionId } from "@/components/layout/AppShell";
 import { SignalDetailPanel } from "@/components/signals/SignalDetailPanel";
-import { AIAnalystView } from "@/components/views/AIAnalystView";
-import { JournalView } from "@/components/views/JournalView";
-import { NewsAndDisclosuresView } from "@/components/views/NewsAndDisclosuresView";
-import {
-  AccountSettingsView,
-  NotificationsView,
-} from "@/components/views/NotificationsAndSettingsView";
 import { OverviewView } from "@/components/views/OverviewView";
-import { MarketOverviewView } from "@/components/views/MarketOverviewView";
-import { OrderBlockFlowView } from "@/components/views/OrderBlockFlowView";
-import { PerformanceView } from "@/components/views/PerformanceView";
-import { ScannerAndSignalsView } from "@/components/views/ScannerAndSignalsView";
-import { StockAnalysisView } from "@/components/views/StockAnalysisView";
-import { SubscriptionBillingView } from "@/components/views/SubscriptionBillingView";
-import { WatchlistView } from "@/components/views/WatchlistView";
 
+const ViewLoader = () => (
+  <div className="p-8 text-center text-xs font-mono text-muted-foreground animate-pulse">
+    Loading view...
+  </div>
+);
+
+const AIAnalystView = dynamic(
+  () => import("@/components/views/AIAnalystView").then((m) => m.AIAnalystView),
+  { ssr: false, loading: ViewLoader }
+);
+const JournalView = dynamic(
+  () => import("@/components/views/JournalView").then((m) => m.JournalView),
+  { ssr: false, loading: ViewLoader }
+);
+const NewsAndDisclosuresView = dynamic(
+  () => import("@/components/views/NewsAndDisclosuresView").then((m) => m.NewsAndDisclosuresView),
+  { ssr: false, loading: ViewLoader }
+);
+const NotificationsView = dynamic(
+  () => import("@/components/views/NotificationsAndSettingsView").then((m) => m.NotificationsView),
+  { ssr: false, loading: ViewLoader }
+);
+const AccountSettingsView = dynamic(
+  () => import("@/components/views/NotificationsAndSettingsView").then((m) => m.AccountSettingsView),
+  { ssr: false, loading: ViewLoader }
+);
+const MarketOverviewView = dynamic(
+  () => import("@/components/views/MarketOverviewView").then((m) => m.MarketOverviewView),
+  { ssr: false, loading: ViewLoader }
+);
+const OrderBlockFlowView = dynamic(
+  () => import("@/components/views/OrderBlockFlowView").then((m) => m.OrderBlockFlowView),
+  { ssr: false, loading: ViewLoader }
+);
+const PerformanceView = dynamic(
+  () => import("@/components/views/PerformanceView").then((m) => m.PerformanceView),
+  { ssr: false, loading: ViewLoader }
+);
+const ScannerAndSignalsView = dynamic(
+  () => import("@/components/views/ScannerAndSignalsView").then((m) => m.ScannerAndSignalsView),
+  { ssr: false, loading: ViewLoader }
+);
+const StockAnalysisView = dynamic(
+  () => import("@/components/views/StockAnalysisView").then((m) => m.StockAnalysisView),
+  { ssr: false, loading: ViewLoader }
+);
+const SubscriptionBillingView = dynamic(
+  () => import("@/components/views/SubscriptionBillingView").then((m) => m.SubscriptionBillingView),
+  { ssr: false, loading: ViewLoader }
+);
+const WatchlistView = dynamic(
+  () => import("@/components/views/WatchlistView").then((m) => m.WatchlistView),
+  { ssr: false, loading: ViewLoader }
+);
 const SuperAdminView = dynamic(
   () => import("@/components/views/SuperAdminView").then((m) => m.SuperAdminView),
   {
@@ -39,6 +79,7 @@ import {
   fetchCurrentUser,
   fetchMarketIndices,
   fetchMarketNews,
+  fetchMarketOrderBlocks,
   fetchMarketsStatus,
   fetchNotificationPreferences,
   fetchNotifications,
@@ -63,6 +104,7 @@ import {
 } from "@/lib/api";
 import { useRealtimeStream } from "@/lib/useRealtimeStream";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped } from "@/lib/swrCache";
 
 export default function TradingIntelligenceDashboardPage() {
   const [activeNav, setActiveNav] = useState<NavSectionId>("overview");
@@ -169,12 +211,72 @@ export default function TradingIntelligenceDashboardPage() {
         setUser(u);
         setAuthChecked(true);
         void loadDashboardData();
+        // Jittered idle pre-warm of Order Flow & Zones + secondary chunks so tab clicks render in 0ms
+        const prewarmDelay = 600 + Math.floor(Math.random() * 900);
+        window.setTimeout(() => {
+          void fetchSwrDeduped("order-blocks:IN:5m", () => fetchMarketOrderBlocks("IN", "5m"), 20_000).catch(() => {});
+          void import("@/components/views/OrderBlockFlowView");
+          void import("@/components/views/StockAnalysisView");
+        }, prewarmDelay);
       })
       .catch(() => {
         setUser(null);
         setAuthChecked(true);
       });
   }, [loadDashboardData]);
+
+  const wsSyncTimerRef = useRef<number | null>(null);
+  const refreshSelectiveSnapshot = useCallback((kind: "signals" | "market" | "notifications" | "all") => {
+    if (wsSyncTimerRef.current !== null) return;
+    // Random jitter (350ms - 2150ms) prevents 1,000+ simultaneous REST storms on WS broadcasts
+    const jitterMs = 350 + Math.floor(Math.random() * 1800);
+    wsSyncTimerRef.current = window.setTimeout(() => {
+      wsSyncTimerRef.current = null;
+      const defaultMarket = ENABLE_US_MARKET ? "ALL" : "IN";
+      if (kind === "all") {
+        void loadDashboardData();
+      } else if (kind === "notifications") {
+        void fetchNotifications()
+          .then((res) => {
+            setNotifications(res.items);
+            setUnreadCount(res.unread_count);
+          })
+          .catch(() => {});
+      } else if (kind === "market") {
+        void Promise.allSettled([
+          fetchMarketsStatus(),
+          fetchMarketIndices("IN"),
+        ]).then(([statusRes, inIdx]) => {
+          if (statusRes.status === "fulfilled") {
+            setMarketStatuses(
+              ENABLE_US_MARKET
+                ? statusRes.value
+                : statusRes.value.filter((m) => m.market_code === "IN")
+            );
+          }
+          if (inIdx.status === "fulfilled") setIndices(inIdx.value);
+        });
+      } else if (kind === "signals") {
+        void Promise.allSettled([
+          fetchSignals({ market: defaultMarket, page_size: 100 }),
+          fetchScannerResults({ market: defaultMarket, page_size: 100 }),
+          fetchPerformanceSummary(defaultMarket),
+        ]).then(([sigRes, scanRes, perfRes]) => {
+          if (sigRes.status === "fulfilled") setSignals(sigRes.value.items);
+          if (scanRes.status === "fulfilled") setScannerHits(scanRes.value.items);
+          if (perfRes.status === "fulfilled") setPerformance(perfRes.value);
+        });
+      }
+    }, jitterMs);
+  }, [loadDashboardData]);
+
+  useEffect(() => {
+    return () => {
+      if (wsSyncTimerRef.current !== null) {
+        window.clearTimeout(wsSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   const streamState = useRealtimeStream({
     enabled: Boolean(user),
@@ -196,23 +298,23 @@ export default function TradingIntelligenceDashboardPage() {
             // Ignore browser push errors
           }
         }
+        refreshSelectiveSnapshot("notifications");
+        return;
       }
-      if (
-        env.type === "signal.created" ||
-        env.type === "signal.updated" ||
-        env.type === "notification.created" ||
-        env.type === "market.status"
-      ) {
-        void loadDashboardData();
+      if (env.type === "signal.created" || env.type === "signal.updated") {
+        refreshSelectiveSnapshot("signals");
+      } else if (env.type === "market.status") {
+        refreshSelectiveSnapshot("market");
       }
     },
     onResyncRequired: () => {
-      void loadDashboardData();
+      refreshSelectiveSnapshot("all");
     },
   });
 
   useEffect(() => {
     if (!user) return;
+    const intervalMs = 45000 + Math.floor(Math.random() * 15000);
     const timer = setInterval(() => {
       void fetchNotifications()
         .then((res) => {
@@ -220,7 +322,7 @@ export default function TradingIntelligenceDashboardPage() {
           setUnreadCount(res.unread_count);
         })
         .catch(() => {});
-    }, 30000);
+    }, intervalMs);
     return () => clearInterval(timer);
   }, [user]);
 

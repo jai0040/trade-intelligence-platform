@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped, getSwrCached } from "@/lib/swrCache";
 
 interface PerformanceViewProps {
   marketScope: MarketScope;
@@ -30,9 +31,15 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
   const [selectedMarket, setSelectedMarket] = useState<MarketScope>(
     ENABLE_US_MARKET ? marketScope : "IN"
   );
-  const [summary, setSummary] = useState<PerformanceSummary | null>(null);
-  const [signals, setSignals] = useState<TradingSignalItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const sumKey = `perf-summary:${selectedMarket}`;
+  const sigKey = `perf-signals:${selectedMarket}`;
+  const [summary, setSummary] = useState<PerformanceSummary | null>(() =>
+    getSwrCached<PerformanceSummary>(sumKey)
+  );
+  const [signals, setSignals] = useState<TradingSignalItem[]>(
+    () => getSwrCached<{ items: TradingSignalItem[] }>(sigKey)?.items ?? []
+  );
+  const [loading, setLoading] = useState(() => !getSwrCached<PerformanceSummary>(sumKey));
 
   useEffect(() => {
     setSelectedMarket(ENABLE_US_MARKET ? marketScope : "IN");
@@ -40,10 +47,14 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const cachedSum = getSwrCached<PerformanceSummary>(sumKey);
+    const cachedSig = getSwrCached<{ items: TradingSignalItem[] }>(sigKey);
+    if (cachedSum) setSummary(cachedSum);
+    if (cachedSig) setSignals(cachedSig.items);
+    if (!cachedSum) setLoading(true);
     Promise.allSettled([
-      fetchPerformanceSummary(selectedMarket),
-      fetchSignals({ market: selectedMarket, page_size: 50 }),
+      fetchSwrDeduped(sumKey, () => fetchPerformanceSummary(selectedMarket), 20_000),
+      fetchSwrDeduped(sigKey, () => fetchSignals({ market: selectedMarket, page_size: 50 }), 20_000),
     ]).then(([sumRes, sigRes]) => {
       if (!active) return;
       if (sumRes.status === "fulfilled") setSummary(sumRes.value);
@@ -53,7 +64,7 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
     return () => {
       active = false;
     };
-  }, [selectedMarket]);
+  }, [selectedMarket, sigKey, sumKey]);
 
   return (
     <div className="space-y-6">

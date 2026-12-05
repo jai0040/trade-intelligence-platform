@@ -20,6 +20,7 @@ import {
   type OrderBlockItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
+import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
 
 interface OrderBlockFlowViewProps {
   marketScope: MarketScope;
@@ -214,8 +215,11 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
   const [search, setSearch] = useState("");
   const [selectedSector, setSelectedSector] = useState<string>("ALL");
   const [biasFilter, setBiasFilter] = useState<"ALL" | "BULL" | "BEAR">("ALL");
-  const [data, setData] = useState<OrderBlockBoardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `order-blocks:${effectiveMarket}:${timeframe}`;
+  const [data, setData] = useState<OrderBlockBoardResponse | null>(() =>
+    getSwrCached<OrderBlockBoardResponse>(cacheKey)
+  );
+  const [loading, setLoading] = useState(() => !getSwrCached<OrderBlockBoardResponse>(cacheKey));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -261,20 +265,34 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
   const loadBoard = useCallback(
     async (isInitial: boolean) => {
-      if (isInitial) setLoading(true);
+      const cached = getSwrCached<OrderBlockBoardResponse>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setLoading(false);
+        if (isInitial && isSwrFresh(cacheKey, 15_000)) {
+          return;
+        }
+      }
+      if (isInitial && !cached) setLoading(true);
       else setRefreshing(true);
       setError(null);
       try {
-        const res = await fetchMarketOrderBlocks(effectiveMarket, timeframe);
+        const res = await fetchSwrDeduped(
+          cacheKey,
+          () => fetchMarketOrderBlocks(effectiveMarket, timeframe),
+          isInitial ? 15_000 : 0
+        );
         setData(res);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : "Failed to load Order Block flow data.");
+        if (!cached) {
+          setError(err instanceof Error ? err.message : "Failed to load Order Block flow data.");
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [effectiveMarket, timeframe]
+    [cacheKey, effectiveMarket, timeframe]
   );
 
   useEffect(() => {

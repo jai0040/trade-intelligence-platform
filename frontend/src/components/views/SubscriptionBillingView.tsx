@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped, getSwrCached } from "@/lib/swrCache";
 
 interface SubscriptionBillingViewProps {
   user: UserProfile | null;
@@ -37,10 +38,16 @@ interface SubscriptionBillingViewProps {
 }
 
 export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBillingViewProps) {
-  const [plans, setPlans] = useState<SubscriptionPlanItem[]>([]);
-  const [subscription, setSubscription] = useState<UserSubscriptionDetail | null>(null);
-  const [payments, setPayments] = useState<PaymentHistoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [plans, setPlans] = useState<SubscriptionPlanItem[]>(
+    () => getSwrCached<SubscriptionPlanItem[]>("billing-plans") ?? []
+  );
+  const [subscription, setSubscription] = useState<UserSubscriptionDetail | null>(
+    () => getSwrCached<UserSubscriptionDetail>("billing-me")
+  );
+  const [payments, setPayments] = useState<PaymentHistoryItem[]>(
+    () => getSwrCached<{ items: PaymentHistoryItem[] }>("billing-payments")?.items ?? []
+  );
+  const [loading, setLoading] = useState(() => !getSwrCached<SubscriptionPlanItem[]>("billing-plans"));
   const [error, setError] = useState<string | null>(null);
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "INR" | "USD">(
     ENABLE_US_MARKET ? "ALL" : "INR"
@@ -57,20 +64,23 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const loadBillingData = useCallback(async () => {
-    setLoading(true);
+    const hasCached = Boolean(getSwrCached("billing-plans"));
+    if (!hasCached) setLoading(true);
     setError(null);
     try {
       const [plansRes, subRes, paymentsRes] = await Promise.all([
-        fetchSubscriptionPlans(),
-        fetchMySubscription(),
-        fetchPaymentHistory(50, 0),
+        fetchSwrDeduped("billing-plans", () => fetchSubscriptionPlans(), 60_000),
+        fetchSwrDeduped("billing-me", () => fetchMySubscription(), 15_000),
+        fetchSwrDeduped("billing-payments", () => fetchPaymentHistory(50, 0), 15_000),
       ]);
       setPlans(plansRes);
       setSubscription(subRes);
       setPayments(paymentsRes.items);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load subscription data.";
-      setError(msg);
+      if (!hasCached) {
+        const msg = err instanceof Error ? err.message : "Failed to load subscription data.";
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }

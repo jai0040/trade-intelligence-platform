@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -31,6 +32,7 @@ class WebSocketManager:
 
     def __init__(self) -> None:
         self._by_user: dict[str, list[ManagedConnection]] = {}
+        self._lock = threading.Lock()
 
     async def register(
         self,
@@ -50,19 +52,22 @@ class WebSocketManager:
             entitled_markets={m.upper() for m in entitled_markets},
             loop=asyncio.get_running_loop(),
         )
-        self._by_user.setdefault(uid, []).append(conn)
+        with self._lock:
+            self._by_user.setdefault(uid, []).append(conn)
         return conn
 
     def unregister(self, conn: ManagedConnection) -> None:
-        conns = self._by_user.get(conn.user_id)
-        if not conns:
-            return
-        self._by_user[conn.user_id] = [c for c in conns if c is not conn]
-        if not self._by_user[conn.user_id]:
-            self._by_user.pop(conn.user_id, None)
+        with self._lock:
+            conns = self._by_user.get(conn.user_id)
+            if not conns:
+                return
+            self._by_user[conn.user_id] = [c for c in conns if c is not conn]
+            if not self._by_user[conn.user_id]:
+                self._by_user.pop(conn.user_id, None)
 
     def active_connections_for_user(self, user_id: uuid.UUID | str) -> list[ManagedConnection]:
-        return list(self._by_user.get(str(user_id), ()))
+        with self._lock:
+            return list(self._by_user.get(str(user_id), ()))
 
     async def _evict_connection(
         self, conn: ManagedConnection, envelope: dict[str, Any], close_code: int
@@ -115,7 +120,7 @@ class WebSocketManager:
             coro = self._evict_connection(conn, envelope, close_code)
             self._schedule_coro(conn, coro)
 
-    def _schedule_coro(self, conn: ManagedConnection, coro: Any) -> None:
+    def _schedule_coro(self, conn: ManagedConnection, coro: Any, *, wait_result: bool = True) -> None:
         if conn.loop is not None and conn.loop.is_running():
             try:
                 current_loop = asyncio.get_running_loop()
@@ -125,10 +130,11 @@ class WebSocketManager:
                 conn.loop.create_task(coro)
             else:
                 future = asyncio.run_coroutine_threadsafe(coro, conn.loop)
-                try:
-                    future.result(timeout=2.0)
-                except Exception:
-                    logger.debug("WebSocket send future timed out or closed", exc_info=True)
+                if wait_result:
+                    try:
+                        future.result(timeout=2.0)
+                    except Exception:
+                        logger.debug("WebSocket send future timed out or closed", exc_info=True)
         else:
             try:
                 asyncio.run(coro)
@@ -145,16 +151,18 @@ class WebSocketManager:
         """Thread-safe delivery of a real-time JSON frame to a user's active WebSockets."""
         targets = self.active_connections_for_user(user_id)
         for conn in targets:
-            self._schedule_coro(conn, self._send_json_safe(conn, envelope))
+            self._schedule_coro(conn, self._send_json_safe(conn, envelope), wait_result=False)
         return len(targets)
 
     def broadcast_event(self, envelope: dict[str, Any], *, market_code: str | None = None) -> int:
         """Broadcast an event to all connected sessions (optionally filtered by entitled market)."""
         sent = 0
-        for uid in list(self._by_user.keys()):
+        with self._lock:
+            user_ids = list(self._by_user.keys())
+        for uid in user_ids:
             for conn in self.active_connections_for_user(uid):
                 if market_code and market_code.upper() not in conn.entitled_markets:
                     continue
-                self._schedule_coro(conn, self._send_json_safe(conn, envelope))
+                self._schedule_coro(conn, self._send_json_safe(conn, envelope), wait_result=False)
                 sent += 1
         return sent

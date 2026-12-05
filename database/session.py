@@ -19,11 +19,14 @@ def get_database_url() -> str:
 
 
 def build_engine(database_url: str | None = None) -> Engine:
+    pool_size = max(5, int(os.environ.get("DB_POOL_SIZE", "25")))
+    max_overflow = max(10, int(os.environ.get("DB_MAX_OVERFLOW", "50")))
     return create_engine(
         database_url or get_database_url(),
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=20,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_recycle=1800,
         future=True,
     )
 

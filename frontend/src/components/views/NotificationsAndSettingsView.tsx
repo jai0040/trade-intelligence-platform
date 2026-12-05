@@ -39,6 +39,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { fetchSwrDeduped, getSwrCached, invalidateSwrPrefix } from "@/lib/swrCache";
 
 interface NotificationsViewProps {
   notifications: NotificationItem[];
@@ -66,7 +67,9 @@ export function NotificationsView({
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
 
   // Price Alerts state
-  const [alerts, setAlerts] = useState<PriceAlertItem[]>([]);
+  const [alerts, setAlerts] = useState<PriceAlertItem[]>(
+    () => getSwrCached<PriceAlertItem[]>("price-alerts") ?? []
+  );
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [showCreateAlert, setShowCreateAlert] = useState(false);
@@ -80,20 +83,27 @@ export function NotificationsView({
   const [rearm, setRearm] = useState(false);
   const [creatingAlert, setCreatingAlert] = useState(false);
 
-  const loadAlerts = async () => {
-    setAlertsLoading(true);
+  const loadAlerts = async (force = false) => {
+    const cached = getSwrCached<PriceAlertItem[]>("price-alerts");
+    if (cached && !force) {
+      setAlerts(cached);
+      setAlertsLoading(false);
+    } else if (!cached) {
+      setAlertsLoading(true);
+    }
     try {
-      const list = await fetchPriceAlerts();
+      if (force) invalidateSwrPrefix("price-alerts");
+      const list = await fetchSwrDeduped("price-alerts", () => fetchPriceAlerts(), force ? 0 : 15_000);
       setAlerts(list);
     } catch {
-      setAlerts([]);
+      if (!cached) setAlerts([]);
     } finally {
       setAlertsLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadAlerts();
+    void loadAlerts(false);
   }, []);
 
   const handleTogglePref = async (key: keyof NotificationPreferences, value: boolean) => {
@@ -153,7 +163,7 @@ export function NotificationsView({
       setStockQuery("");
       setThresholdPrice("");
       setRearm(false);
-      await loadAlerts();
+      await loadAlerts(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to create price alert");
     } finally {
@@ -167,7 +177,7 @@ export function NotificationsView({
     setActionMessage(null);
     try {
       const res = await evaluatePriceAlerts();
-      await Promise.all([onRefresh(), loadAlerts()]);
+      await Promise.all([onRefresh(), loadAlerts(true)]);
       setActionMessage(
         `Checked live prices & signals: ${res.alerts_triggered} price alert(s) triggered, ${res.signals_synced} new signal notification(s).`
       );
@@ -485,7 +495,7 @@ export function NotificationsView({
                         type="button"
                         onClick={async () => {
                           await deletePriceAlert(al.id);
-                          await loadAlerts();
+                          await loadAlerts(true);
                         }}
                         className="p-1 rounded text-muted-foreground hover:text-red-400"
                         title="Delete price alert"

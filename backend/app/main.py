@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -10,6 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session as DbSession, sessionmaker
 
@@ -55,6 +58,14 @@ def create_app(
         owns_engine = db_engine is None and db_session_factory is None
         owns_redis = redis_client is None
 
+        try:
+            import anyio
+
+            limiter = anyio.to_thread.current_default_thread_limiter()
+            limiter.total_tokens = max(40, int(os.environ.get("ANYIO_THREAD_LIMITER", "128")))
+        except Exception:
+            pass
+
         app.state.settings = cfg
         if not hasattr(app.state, "ws_manager") or app.state.ws_manager is None:
             app.state.ws_manager = WebSocketManager()
@@ -93,6 +104,43 @@ def create_app(
                 }
             },
         )
+        if market_providers is None and os.environ.get("SKIP_STARTUP_WARMUP") != "1":
+            def _warm_caches_bg() -> None:
+                try:
+                    from app.markets.service import (
+                        build_all_market_statuses,
+                        fetch_market_indices,
+                        fetch_market_order_blocks,
+                    )
+                    from app.signals.service import read_kill_switch
+
+                    kill_active = read_kill_switch(None, app.state.redis_client)
+                    app.state.signals_hub.ensure_seeded_from_providers(
+                        providers=app.state.market_providers, kill_switch_active=kill_active
+                    )
+                    build_all_market_statuses(
+                        providers=app.state.market_providers,
+                        monitor=app.state.provider_health_monitor,
+                        settings=cfg,
+                        db=None,
+                    )
+                    fetch_market_indices(
+                        MarketCode.IN,
+                        providers=app.state.market_providers,
+                        monitor=app.state.provider_health_monitor,
+                        settings=cfg,
+                    )
+                    fetch_market_order_blocks(
+                        MarketCode.IN,
+                        timeframe="5m",
+                        providers=app.state.market_providers,
+                        monitor=app.state.provider_health_monitor,
+                    )
+                    logger.info("Startup market caches pre-warmed cleanly")
+                except Exception as exc:
+                    logger.debug("Startup pre-warm skipped/partial: %s", exc)
+
+            threading.Thread(target=_warm_caches_bg, name="startup-cache-warm", daemon=True).start()
         try:
             yield
         finally:
@@ -118,6 +166,7 @@ def create_app(
 
     register_exception_handlers(app)
 
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins_list,
