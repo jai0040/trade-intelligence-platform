@@ -131,3 +131,28 @@ def test_order_flow_closed_book_fallback_and_board_service() -> None:
     assert len(board["items"]) == board["summary"]["total_stocks"]
     assert board["items"][0]["rank"] == 1
     assert board["items"][0]["pressure_source"] == "SESSION_VOLUME_FLOW"
+
+    # Verify one-sided post-market AMO leftovers (e.g. 0 buyers / 99800 sellers) do NOT fake 0%/100% when closed
+    inst = _make_inst("WIPRO")
+    bars = _make_bars(inst, now)
+    quote = QuoteSnapshot(
+        instrument_id=inst.instrument_id,
+        last_price=bars[-1].close,
+        prev_close=Decimal("1305.00"),
+        volume=1_500_000,
+        quote_timestamp_utc=now,
+        fetched_at_utc=now,
+        source_provider="angelone",
+        is_delayed=False,
+        delay_seconds=0,
+    )
+    closed_res = evaluate_instrument_order_flow(
+        inst=inst,
+        quote=quote,
+        flow_meta={"total_buy_qty": 0, "total_sell_qty": 99_800, "vwap": bars[-1].close - Decimal("4.00")},
+        bars=bars,
+        is_market_open=False,
+    )
+    assert closed_res is not None
+    assert closed_res["pressure_source"] == "SESSION_VOLUME_FLOW"
+    assert closed_res["buy_pct"] > 50.0

@@ -164,6 +164,7 @@ def evaluate_instrument_order_flow(
     quote: QuoteSnapshot,
     flow_meta: dict[str, Any],
     bars: Sequence[OHLCVBar],
+    is_market_open: bool = True,
 ) -> dict[str, Any] | None:
     """Build complete Buyer/Seller Flow, Order Block, Build-Up, and S/R profile for one instrument."""
     if len(bars) < 6 or quote.last_price <= Decimal("0"):
@@ -179,7 +180,9 @@ def evaluate_instrument_order_flow(
 
     raw_buy = int(flow_meta.get("total_buy_qty") or 0)
     raw_sell = int(flow_meta.get("total_sell_qty") or 0)
-    if raw_buy > 0 or raw_sell > 0:
+    # Only use exchange bid/ask totals during active market hours when both sides are populated;
+    # post-close / AMO leftovers often leave one side at 0 and distort flow to 100%/0%.
+    if is_market_open and raw_buy > 0 and raw_sell > 0:
         buy_qty = raw_buy
         sell_qty = raw_sell
         pressure_source = "LIVE_ORDER_BOOK"
@@ -220,18 +223,21 @@ def evaluate_instrument_order_flow(
     rr_pts = min(20.0, float(pivots["rr_ratio"]) * 8.0)
     conviction = round(min(99.0, max(15.0, imbalance_pts + vwap_pts + ob_pts + rr_pts)), 1)
 
-    # Normalized flow trajectory (trailing 24 points) for the mirror Buyer/Seller divergence chart
+    # Normalized intraday price/volume curve (trailing 24 bars) for rich Divergence Flow visualization
     tail_bars = bars[-24:] if len(bars) >= 24 else bars
     base_c = float(tail_bars[0].open) or float(last_price)
     flow_series: list[float] = []
     sparkline: list[float] = []
-    for b in tail_bars:
+    running_cum = 0.0
+    for idx, b in enumerate(tail_bars):
         c = float(b.close)
         sparkline.append(round(c, 2))
         pct_move = ((c - base_c) / max(0.01, base_c)) * 100.0
-        # Blend directional move with net buyer/seller tilt so mirror graph diverges clearly
-        tilt = (buy_pct - 50.0) * 0.04
-        flow_series.append(round(pct_move + tilt, 3))
+        rng = max(0.01, float(b.high) - float(b.low))
+        bar_pressure = ((c - float(b.low)) / rng) - 0.5
+        running_cum += bar_pressure * 0.45
+        tilt = (buy_pct - 50.0) * 0.03 * ((idx + 1) / max(1, len(tail_bars)))
+        flow_series.append(round((pct_move * 1.4) + running_cum + tilt, 3))
 
     rule_summary = (
         f"{buildup_type}: {buy_pct:.0f}% Buyers vs {sell_pct:.0f}% Sellers ({pressure_source.replace('_', ' ').title()}), "

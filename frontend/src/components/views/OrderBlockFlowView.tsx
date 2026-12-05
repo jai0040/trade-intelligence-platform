@@ -213,6 +213,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
   const [timeframe, setTimeframe] = useState<"5m" | "15m" | "1d">("5m");
   const [search, setSearch] = useState("");
   const [selectedSector, setSelectedSector] = useState<string>("ALL");
+  const [biasFilter, setBiasFilter] = useState<"ALL" | "BULL" | "BEAR">("ALL");
   const [data, setData] = useState<OrderBlockBoardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -329,6 +330,28 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                 </option>
               ))}
             </select>
+
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+              {(["ALL", "BULL", "BEAR"] as const).map((side) => (
+                <button
+                  key={side}
+                  type="button"
+                  onClick={() => setBiasFilter(side)}
+                  className={cn(
+                    "px-2.5 py-1 rounded font-semibold transition-colors",
+                    biasFilter === side
+                      ? side === "BULL"
+                        ? "bg-emerald-600 text-white"
+                        : side === "BEAR"
+                          ? "bg-red-600 text-white"
+                          : "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {side === "ALL" ? "All" : side === "BULL" ? "Buy Side" : "Sell Side"}
+                </button>
+              ))}
+            </div>
 
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
               {(["5m", "15m", "1d"] as const).map((tf) => (
@@ -497,238 +520,295 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
             </section>
           </div>
 
-          {/* CENTER STAGE (5 cols): Categorized Stock Cards (Bullish Long Build-Up vs Bearish Short Build-Up) */}
-          <div className="xl:col-span-5 space-y-4">
-            {/* Bullish Cluster */}
-            <section className="rounded-xl border border-emerald-500/30 bg-card p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                  <TrendingUp className="h-4 w-4" />
-                  Bullish Flow • Long Build-Up ({bullItems.length})
-                </h2>
-                <span className="text-[10px] font-mono text-muted-foreground">Click any card for OB levels</span>
-              </div>
-              {bullItems.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-4 text-center">No bullish stocks match filter.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {bullItems.map((item) => (
-                    <div
-                      key={item.instrument_id}
-                      onMouseEnter={() => setHoveredId(item.instrument_id)}
-                      onMouseLeave={() => setHoveredId(null)}
-                      onClick={() => setSelectedItem(item)}
-                      className={cn(
-                        "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
-                        hoveredId === item.instrument_id
-                          ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
-                          : "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/60"
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold flex items-center gap-1.5">
-                            <span>{item.symbol}</span>
-                            <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-                              #{item.rank}
-                            </span>
-                          </div>
-                          <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
-                            {item.buildup_type}
-                          </div>
-                        </div>
-                        <div className="text-right tabular-nums">
-                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                          <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                            +{item.change_pct}%
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Buyers vs Sellers Split Bar */}
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[10px] tabular-nums">
-                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                            B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
-                          </span>
-                          <span className="text-red-600 dark:text-red-400">
-                            S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
-                          <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                        <span>VWAP ₹{item.vwap}</span>
-                        <span>OB: {item.ob_status}</span>
-                        <span>Conv {item.conviction_score}</span>
-                      </div>
-                    </div>
-                  ))}
+          {/* ALIGNED BULLISH & BEARISH BANDS (9 cols): Buy Spotlight in Buy Band, Sell Spotlight in Sell Band */}
+          <div className="xl:col-span-9 space-y-4">
+            {/* BAND 1: BULLISH / BUY SIDE */}
+            {(biasFilter === "ALL" || biasFilter === "BULL") && (
+              <div className="rounded-xl border border-emerald-500/35 bg-card p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                    <TrendingUp className="h-4 w-4" />
+                    Bullish Flow • Buy Setups ({bullItems.length})
+                  </h2>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    Left: Buyer/Seller Pressure Grid • Right: Top High-Conviction BUY Setups
+                  </span>
                 </div>
-              )}
-            </section>
 
-            {/* Bearish Cluster */}
-            <section className="rounded-xl border border-red-500/30 bg-card p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-red-600 dark:text-red-400 flex items-center gap-1.5">
-                  <TrendingDown className="h-4 w-4" />
-                  Bearish Flow • Short Build-Up ({bearItems.length})
-                </h2>
-                <span className="text-[10px] font-mono text-muted-foreground">Click any card for OB levels</span>
-              </div>
-              {bearItems.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-4 text-center">No bearish stocks match filter.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {bearItems.map((item) => (
-                    <div
-                      key={item.instrument_id}
-                      onMouseEnter={() => setHoveredId(item.instrument_id)}
-                      onMouseLeave={() => setHoveredId(null)}
-                      onClick={() => setSelectedItem(item)}
-                      className={cn(
-                        "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
-                        hoveredId === item.instrument_id
-                          ? "border-red-500 bg-red-500/10 shadow-sm"
-                          : "border-red-500/25 bg-red-500/5 hover:border-red-500/60"
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold flex items-center gap-1.5">
-                            <span>{item.symbol}</span>
-                            <span className="text-[10px] px-1 py-0.5 rounded bg-red-500/15 text-red-600 dark:text-red-400">
-                              #{item.rank}
-                            </span>
-                          </div>
-                          <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
-                            {item.buildup_type}
-                          </div>
-                        </div>
-                        <div className="text-right tabular-nums">
-                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                          <div className="text-[10px] text-red-600 dark:text-red-400 font-semibold">
-                            {item.change_pct}%
-                          </div>
-                        </div>
-                      </div>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                  {/* Bullish Stock Flow Cards */}
+                  <div className="lg:col-span-7">
+                    {bullItems.length === 0 ? (
+                      <p className="text-xs text-muted-foreground py-6 text-center">No bullish stocks match filter.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {bullItems.map((item) => (
+                          <div
+                            key={item.instrument_id}
+                            onMouseEnter={() => setHoveredId(item.instrument_id)}
+                            onMouseLeave={() => setHoveredId(null)}
+                            onClick={() => setSelectedItem(item)}
+                            className={cn(
+                              "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
+                              hoveredId === item.instrument_id
+                                ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                                : "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/60"
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-bold flex items-center gap-1.5">
+                                  <span>{item.symbol}</span>
+                                  <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                    #{item.rank}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
+                                  {item.buildup_type}
+                                </div>
+                              </div>
+                              <div className="text-right tabular-nums">
+                                <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                                <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  +{item.change_pct}%
+                                </div>
+                              </div>
+                            </div>
 
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[10px] tabular-nums">
-                          <span className="text-emerald-700 dark:text-emerald-400">
-                            B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
-                          </span>
-                          <span className="text-red-600 dark:text-red-400 font-semibold">
-                            S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
-                          <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
-                        </div>
-                      </div>
+                            <div className="space-y-1">
+                              <div className="flex justify-between text-[10px] tabular-nums">
+                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
+                                </span>
+                                <span className="text-red-600 dark:text-red-400">
+                                  S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
+                                </span>
+                              </div>
+                              <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
+                                <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                              </div>
+                            </div>
 
-                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                        <span>VWAP ₹{item.vwap}</span>
-                        <span>OB: {item.ob_status}</span>
-                        <span>Conv {item.conviction_score}</span>
+                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                              <span>VWAP ₹{item.vwap}</span>
+                              <span>OB: {item.ob_status}</span>
+                              <span>Conv {item.conviction_score}</span>
+                            </div>
+                          </div>
+                        ))}
                       </div>
+                    )}
+                  </div>
+
+                  {/* Top High-Conviction BUY Setups */}
+                  <div className="lg:col-span-5 space-y-2.5">
+                    <div className="text-[11px] font-mono font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                      Top High-Conviction BUY ({topBull.length})
                     </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* RIGHT STAGE (4 cols): Top High-Conviction Spotlight Cards (TOP BULL + TOP BEAR) */}
-          <div className="xl:col-span-4 space-y-3">
-            <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-muted-foreground px-1">
-              Top High-Conviction Setups (Order Block + S/R + R:R)
-            </h2>
-
-            {[...topBull, ...topBear].map((item) => {
-              const isBull = item.bias === "BULL";
-              return (
-                <div
-                  key={`spot-${item.instrument_id}`}
-                  onMouseEnter={() => setHoveredId(item.instrument_id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  onClick={() => setSelectedItem(item)}
-                  className={cn(
-                    "rounded-xl border p-3.5 cursor-pointer transition-all space-y-2.5 font-mono bg-card",
-                    isBull
-                      ? "border-emerald-500/35 hover:border-emerald-500"
-                      : "border-red-500/35 hover:border-red-500"
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "px-2 py-0.5 rounded text-[11px] font-bold inline-flex items-center gap-1",
-                          isBull
-                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
-                            : "bg-red-500/20 text-red-600 dark:text-red-400"
-                        )}
-                      >
-                        {isBull ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                        {item.bias}
-                      </span>
-                      <div>
-                        <div className="text-sm font-bold">{item.canonical_code}</div>
-                        <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
-                      </div>
-                    </div>
-
-                    <div className="text-right tabular-nums">
-                      <div className="text-sm font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                    {topBull.map((item) => (
                       <div
-                        className={cn(
-                          "text-[11px] font-semibold",
-                          Number(item.change_pct) >= 0
-                            ? "text-emerald-700 dark:text-emerald-400"
-                            : "text-red-600 dark:text-red-400"
-                        )}
+                        key={`spot-bull-${item.instrument_id}`}
+                        onMouseEnter={() => setHoveredId(item.instrument_id)}
+                        onMouseLeave={() => setHoveredId(null)}
+                        onClick={() => setSelectedItem(item)}
+                        className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-3 cursor-pointer transition-all space-y-2 font-mono bg-background/60"
                       >
-                        {Number(item.change_pct) >= 0 ? "+" : ""}
-                        {item.change_pct}%
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
+                              <ArrowUpRight className="h-3 w-3" />
+                              BUY
+                            </span>
+                            <div>
+                              <div className="text-xs font-bold">{item.canonical_code}</div>
+                              <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
+                            </div>
+                          </div>
+                          <div className="text-right tabular-nums">
+                            <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                            <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              +{item.change_pct}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <MiniOrderBlockSparkline
+                          points={item.sparkline}
+                          isBull={true}
+                          obLow={Number(item.ob_zone_low)}
+                          obHigh={Number(item.ob_zone_high)}
+                          r1={Number(item.r1)}
+                          s1={Number(item.s1)}
+                        />
+
+                        <div className="grid grid-cols-5 gap-1 text-[10px] tabular-nums">
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">SL (S1)</div>
+                            <div className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5 col-span-2">
+                            <div className="text-muted-foreground">DEMAND OB</div>
+                            <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">TGT (R1)</div>
+                            <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">R:R</div>
+                            <div className="font-bold text-accent">{item.rr_ratio}R</div>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-
-                  <MiniOrderBlockSparkline
-                    points={item.sparkline}
-                    isBull={isBull}
-                    obLow={Number(item.ob_zone_low)}
-                    obHigh={Number(item.ob_zone_high)}
-                    r1={Number(item.r1)}
-                    s1={Number(item.s1)}
-                  />
-
-                  <div className="grid grid-cols-5 gap-1.5 text-[10px] tabular-nums">
-                    <div className="rounded bg-muted/50 p-1.5">
-                      <div className="text-muted-foreground">S1</div>
-                      <div className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</div>
-                    </div>
-                    <div className="rounded bg-muted/50 p-1.5 col-span-2">
-                      <div className="text-muted-foreground">OB ZONE</div>
-                      <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
-                    </div>
-                    <div className="rounded bg-muted/50 p-1.5">
-                      <div className="text-muted-foreground">R1 / R2</div>
-                      <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</div>
-                    </div>
-                    <div className="rounded bg-muted/50 p-1.5">
-                      <div className="text-muted-foreground">R:R</div>
-                      <div className="font-bold text-accent">{item.rr_ratio}R</div>
-                    </div>
+                    ))}
                   </div>
                 </div>
-              );
-            })}
+              </div>
+            )}
+
+            {/* BAND 2: BEARISH / SELL SIDE */}
+            {(biasFilter === "ALL" || biasFilter === "BEAR") && (
+              <div className="rounded-xl border border-red-500/35 bg-card p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                    <TrendingDown className="h-4 w-4" />
+                    Bearish Flow • Sell Setups ({bearItems.length})
+                  </h2>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    Left: Buyer/Seller Pressure Grid • Right: Top High-Conviction SELL Setups
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                  {/* Bearish Stock Flow Cards */}
+                  <div className="lg:col-span-7">
+                    {bearItems.length === 0 ? (
+                      <p className="text-xs text-muted-foreground py-6 text-center">No bearish stocks match filter.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {bearItems.map((item) => (
+                          <div
+                            key={item.instrument_id}
+                            onMouseEnter={() => setHoveredId(item.instrument_id)}
+                            onMouseLeave={() => setHoveredId(null)}
+                            onClick={() => setSelectedItem(item)}
+                            className={cn(
+                              "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
+                              hoveredId === item.instrument_id
+                                ? "border-red-500 bg-red-500/10 shadow-sm"
+                                : "border-red-500/25 bg-red-500/5 hover:border-red-500/60"
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-bold flex items-center gap-1.5">
+                                  <span>{item.symbol}</span>
+                                  <span className="text-[10px] px-1 py-0.5 rounded bg-red-500/15 text-red-600 dark:text-red-400">
+                                    #{item.rank}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
+                                  {item.buildup_type}
+                                </div>
+                              </div>
+                              <div className="text-right tabular-nums">
+                                <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                                <div className="text-[10px] text-red-600 dark:text-red-400 font-semibold">
+                                  {item.change_pct}%
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex justify-between text-[10px] tabular-nums">
+                                <span className="text-emerald-700 dark:text-emerald-400">
+                                  B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
+                                </span>
+                                <span className="text-red-600 dark:text-red-400 font-semibold">
+                                  S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
+                                </span>
+                              </div>
+                              <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
+                                <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                              <span>VWAP ₹{item.vwap}</span>
+                              <span>OB: {item.ob_status}</span>
+                              <span>Conv {item.conviction_score}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Top High-Conviction SELL Setups */}
+                  <div className="lg:col-span-5 space-y-2.5">
+                    <div className="text-[11px] font-mono font-bold uppercase text-red-600 dark:text-red-400">
+                      Top High-Conviction SELL ({topBear.length})
+                    </div>
+                    {topBear.map((item) => (
+                      <div
+                        key={`spot-bear-${item.instrument_id}`}
+                        onMouseEnter={() => setHoveredId(item.instrument_id)}
+                        onMouseLeave={() => setHoveredId(null)}
+                        onClick={() => setSelectedItem(item)}
+                        className="rounded-xl border border-red-500/35 hover:border-red-500 p-3 cursor-pointer transition-all space-y-2 font-mono bg-background/60"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 bg-red-500/20 text-red-600 dark:text-red-400">
+                              <ArrowDownRight className="h-3 w-3" />
+                              SELL
+                            </span>
+                            <div>
+                              <div className="text-xs font-bold">{item.canonical_code}</div>
+                              <div className="text-[10px] text-muted-foreground font-sans">{item.buildup_type}</div>
+                            </div>
+                          </div>
+                          <div className="text-right tabular-nums">
+                            <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
+                            <div className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                              {item.change_pct}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <MiniOrderBlockSparkline
+                          points={item.sparkline}
+                          isBull={false}
+                          obLow={Number(item.ob_zone_low)}
+                          obHigh={Number(item.ob_zone_high)}
+                          r1={Number(item.r1)}
+                          s1={Number(item.s1)}
+                        />
+
+                        <div className="grid grid-cols-5 gap-1 text-[10px] tabular-nums">
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">TGT (S1)</div>
+                            <div className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.s1}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5 col-span-2">
+                            <div className="text-muted-foreground">SUPPLY OB</div>
+                            <div className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">SL (R1)</div>
+                            <div className="font-bold text-red-600 dark:text-red-400">₹{item.r1}</div>
+                          </div>
+                          <div className="rounded bg-muted/50 p-1.5">
+                            <div className="text-muted-foreground">R:R</div>
+                            <div className="font-bold text-accent">{item.rr_ratio}R</div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -1064,6 +1064,10 @@ def fetch_market_order_blocks(
 
     lookback_days = 60 if timeframe == "1d" else (14 if timeframe == "15m" else 7)
     start_utc = now - timedelta(days=lookback_days)
+    adapter = get_market_adapter(market_code)
+    is_market_open = bool(
+        adapter.get_live_session_phase(adapter.supported_exchanges[0], now)[0]
+    )
 
     evaluated: list[dict[str, Any]] = []
     for inst in equities:
@@ -1080,6 +1084,7 @@ def fetch_market_order_blocks(
             quote=q,
             flow_meta=flow_map.get(inst.instrument_id, {}),
             bars=ordered,
+            is_market_open=is_market_open,
         )
         if row is not None:
             evaluated.append(row)
