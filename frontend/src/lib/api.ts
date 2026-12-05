@@ -475,6 +475,18 @@ export interface InstrumentDossierResponse {
   } | null;
 }
 
+export interface InstrumentQuoteResponse {
+  instrument: InstrumentSummary;
+  source_provider: string;
+  data_freshness: DataFreshness;
+  live_quote?: LiveQuoteSnapshot | null;
+}
+
+export const fetchInstrumentQuote = (instrumentId: string) =>
+  apiFetch<InstrumentQuoteResponse>(
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/quote`
+  );
+
 export const fetchInstrumentDossier = (instrumentId: string) =>
   apiFetch<InstrumentDossierResponse>(
     `/api/v1/instruments/${encodeURIComponent(instrumentId)}/dossier`

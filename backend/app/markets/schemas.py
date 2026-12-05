@@ -120,6 +120,13 @@ class StockNewsHeadlineResponse(BaseModel):
     url: str
 
 
+class InstrumentQuoteResponse(BaseModel):
+    instrument: InstrumentSummaryResponse
+    source_provider: str
+    data_freshness: DataFreshnessResponse
+    live_quote: LiveQuoteResponse | None = None
+
+
 class InstrumentDossierResponse(BaseModel):
     instrument: InstrumentSummaryResponse
     overview_summary: str

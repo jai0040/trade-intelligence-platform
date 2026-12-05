@@ -421,6 +421,79 @@ def fetch_live_quotes_for_sql_instruments(
     return out
 
 
+def fetch_instrument_quote(
+    instrument_id: str,
+    *,
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    settings: Settings,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    now = now_utc or datetime.now(timezone.utc)
+    target, provider = _resolve_target_instrument(instrument_id, providers)
+    t0 = time.perf_counter()
+    try:
+        quotes = provider.get_quotes([target], as_of_utc=now)
+        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        monitor.record_success(
+            provider.provider_code, target.market_code.value, latency_ms=latency_ms, now_utc=now
+        )
+    except ProviderUnavailableError as exc:
+        monitor.record_failure(
+            provider.provider_code, target.market_code.value, error_message=exc.reason, now_utc=now
+        )
+        raise APIError(
+            status_code=503,
+            code="PROVIDER_UNAVAILABLE",
+            message="Market data provider is currently unavailable.",
+        ) from exc
+
+    q = quotes.get(target.instrument_id)
+    freshness = evaluate_quote_freshness(
+        q,
+        provider_code=provider.provider_code,
+        now_utc=now,
+        max_age_seconds=settings.quote_stale_threshold_seconds,
+    )
+    live_quote_payload: dict[str, Any] | None = None
+    if q is not None:
+        chg = q.last_price - q.prev_close
+        chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
+        live_quote_payload = {
+            "last_price": q.last_price,
+            "prev_close": q.prev_close,
+            "change": chg,
+            "change_pct": chg_pct.quantize(Decimal("0.01")),
+            "volume": q.volume,
+            "quote_timestamp_utc": q.quote_timestamp_utc,
+        }
+    return {
+        "instrument": {
+            "instrument_id": target.instrument_id,
+            "market_code": target.market_code.value,
+            "exchange_code": target.exchange_code.value,
+            "symbol": target.symbol,
+            "canonical_code": target.canonical_code,
+            "company_name": target.company_name,
+            "asset_type": target.asset_type,
+            "currency": target.currency,
+            "tick_size": target.tick_size,
+            "lot_size": target.lot_size,
+            "sector": target.sector,
+        },
+        "source_provider": provider.provider_code,
+        "data_freshness": {
+            "provider": freshness.provider,
+            "status": freshness.status.value,
+            "last_quote_utc": freshness.last_quote_utc,
+            "delay_seconds": freshness.delay_seconds,
+            "is_stale": freshness.is_stale,
+            "stale_reason": freshness.stale_reason,
+        },
+        "live_quote": live_quote_payload,
+    }
+
+
 def fetch_instrument_bars(
     instrument_id: str,
     *,

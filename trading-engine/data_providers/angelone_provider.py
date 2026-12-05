@@ -47,7 +47,8 @@ ANGELONE_NSE_SCRIP_TOKENS: dict[str, dict[str, Any]] = {
     "HDFCBANK": {"token": "1333", "symbol": "HDFCBANK-EQ", "name": "HDFC Bank Ltd.", "tick": Decimal("0.05")},
     "ICICIBANK": {"token": "4963", "symbol": "ICICIBANK-EQ", "name": "ICICI Bank Ltd.", "tick": Decimal("0.05")},
     "SBIN": {"token": "3045", "symbol": "SBIN-EQ", "name": "State Bank of India", "tick": Decimal("0.05")},
-    "TATAMOTORS": {"token": "3456", "symbol": "TATAMOTORS-EQ", "name": "Tata Motors Ltd.", "tick": Decimal("0.05")},
+    "TMPV": {"token": "3456", "symbol": "TMPV-EQ", "name": "Tata Motors Passenger Vehicles Ltd.", "tick": Decimal("0.05")},
+    "TMCV": {"token": "759782", "symbol": "TMCV-EQ", "name": "Tata Motors Commercial Vehicles Ltd.", "tick": Decimal("0.05")},
     "BHARTIARTL": {"token": "10604", "symbol": "BHARTIARTL-EQ", "name": "Bharti Airtel Ltd.", "tick": Decimal("0.05")},
     "ITC": {"token": "1660", "symbol": "ITC-EQ", "name": "ITC Ltd.", "tick": Decimal("0.05")},
     "KOTAKBANK": {"token": "1922", "symbol": "KOTAKBANK-EQ", "name": "Kotak Mahindra Bank Ltd.", "tick": Decimal("0.05")},
@@ -428,6 +429,10 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         elif ":" in upper:
             sym = upper.split(":", 1)[1]
 
+        # Tata Motors demerged on NSE into TMPV (Passenger Vehicles) & TMCV (Commercial Vehicles)
+        if sym == "TATAMOTORS":
+            sym = "TMPV"
+
         entry = self._catalog_by_symbol.get(sym)
         if not entry:
             return None
@@ -462,6 +467,15 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             return matches[:limit]
 
         self._ensure_catalog_loaded()
+
+        # Support legacy "TATAMOTORS" query cleanly -> prioritize TMPV & TMCV
+        if "TATAMOTOR" in needle or "TATA MOTOR" in needle:
+            for demerged_sym in ("TMPV", "TMCV"):
+                if f"in_{demerged_sym.lower()}" not in seen_ids:
+                    for inst in self.get_universe(MarketCode.IN):
+                        if inst.symbol == demerged_sym:
+                            matches.insert(0, inst)
+                            seen_ids.add(inst.instrument_id)
 
         # 2. Enrich & resolve company-name searches via Yahoo Finance (e.g. 'Tata Steel' -> 'TATASTEEL')
         for base_sym, cname in self._lookup_yahoo_company_names(query):
@@ -551,9 +565,10 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             used_token = headers["Authorization"].removeprefix("Bearer ")
             url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
 
-            # Collect tokens grouped by exchange (NSE / BSE)
+            # Collect tokens grouped by exchange (NSE / BSE), chunked <= 45 tokens per call (SmartAPI max 50)
             tokens_by_id: dict[str, str] = {}
-            exchange_tokens: dict[str, list[str]] = {}
+            token_pairs: list[tuple[str, str]] = []
+            seen_pairs: set[tuple[str, str]] = set()
             for inst in batch_instruments:
                 tok = (
                     inst.provider_symbols.get("angelone")
@@ -564,63 +579,71 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     continue
                 tokens_by_id[inst.instrument_id] = tok
                 ex_key = inst.exchange_code.value if inst.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE} else "NSE"
-                exchange_tokens.setdefault(ex_key, [])
-                if tok not in exchange_tokens[ex_key]:
-                    exchange_tokens[ex_key].append(tok)
+                pair = (ex_key, tok)
+                if pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    token_pairs.append(pair)
 
-            if not exchange_tokens:
+            if not token_pairs:
                 return snapshots
 
-            payload = {"mode": "FULL", "exchangeTokens": exchange_tokens}
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
+            items_by_token: dict[str, dict[str, Any]] = {}
+            for chunk_start in range(0, len(token_pairs), 45):
+                chunk = token_pairs[chunk_start : chunk_start + 45]
+                exchange_tokens: dict[str, list[str]] = {}
+                for ex_key, tok in chunk:
+                    exchange_tokens.setdefault(ex_key, []).append(tok)
 
-            try:
-                self._throttle_api(0.45)
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-            except Exception as e:
-                raise ProviderUnavailableError(
-                    self.provider_code, f"Failed to fetch quotes from AngelOne SmartAPI: {e}"
-                ) from e
-
-            # Handle expired / invalid JWT token gracefully with single-flight auto re-login
-            if not data.get("status") and (
-                data.get("errorCode") == "AG8001" or "token" in str(data.get("message", "")).lower()
-            ):
-                logger.info("AngelOne JWT expired; refreshing token via TOTP...")
-                new_token = self._refresh_jwt_if_stale(used_token)
-                headers["Authorization"] = f"Bearer {new_token}"
+                payload = {"mode": "FULL", "exchangeTokens": exchange_tokens}
                 req = urllib.request.Request(
                     url,
                     data=json.dumps(payload).encode("utf-8"),
                     headers=headers,
                     method="POST",
                 )
+
                 try:
                     self._throttle_api(0.45)
                     with urllib.request.urlopen(req, timeout=10) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                 except Exception as e:
                     raise ProviderUnavailableError(
-                        self.provider_code, f"Failed to fetch quotes from AngelOne after token refresh: {e}"
+                        self.provider_code, f"Failed to fetch quotes from AngelOne SmartAPI: {e}"
                     ) from e
 
-            data_field = data.get("data")
-            if isinstance(data_field, dict):
-                items = data_field.get("fetched", [])
-            elif isinstance(data_field, list):
-                items = data_field
-            else:
-                items = []
+                # Handle expired / invalid JWT token gracefully with single-flight auto re-login
+                if not data.get("status") and (
+                    data.get("errorCode") == "AG8001" or "token" in str(data.get("message", "")).lower()
+                ):
+                    logger.info("AngelOne JWT expired; refreshing token via TOTP...")
+                    used_token = self._refresh_jwt_if_stale(used_token)
+                    headers["Authorization"] = f"Bearer {used_token}"
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    try:
+                        self._throttle_api(0.45)
+                        with urllib.request.urlopen(req, timeout=10) as resp:
+                            data = json.loads(resp.read().decode("utf-8"))
+                    except Exception as e:
+                        raise ProviderUnavailableError(
+                            self.provider_code, f"Failed to fetch quotes from AngelOne after token refresh: {e}"
+                        ) from e
 
-            items_by_token = {
-                str(item.get("symbolToken")): item for item in items if isinstance(item, dict)
-            }
+                data_field = data.get("data")
+                if isinstance(data_field, dict):
+                    chunk_items = data_field.get("fetched", [])
+                elif isinstance(data_field, list):
+                    chunk_items = data_field
+                else:
+                    chunk_items = []
+
+                for item in chunk_items:
+                    if isinstance(item, dict) and item.get("symbolToken"):
+                        items_by_token[str(item.get("symbolToken"))] = item
 
             requested_ids = {inst.instrument_id for inst in missing_instruments}
             for inst in batch_instruments:

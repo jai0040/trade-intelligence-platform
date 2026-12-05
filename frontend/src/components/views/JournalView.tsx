@@ -15,12 +15,14 @@ import {
 import {
   createJournalEntry,
   deleteJournalEntry,
+  fetchInstrumentQuote,
   fetchJournal,
   searchInstruments,
   updateJournalEntry,
   type InstrumentSummary,
   type JournalEntry,
   type JournalStats,
+  type LiveQuoteSnapshot,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
@@ -51,6 +53,7 @@ export function JournalView() {
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [instrumentMatches, setInstrumentMatches] = useState<InstrumentSummary[]>([]);
   const [selectedInstrument, setSelectedInstrument] = useState<InstrumentSummary | null>(null);
+  const [selectedQuote, setSelectedQuote] = useState<LiveQuoteSnapshot | null>(null);
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [entryPrice, setEntryPrice] = useState("");
   const [quantity, setQuantity] = useState("10");
@@ -277,6 +280,16 @@ export function JournalView() {
                         setSelectedInstrument(inst);
                         setCurrency(inst.currency);
                         setInstrumentMatches([]);
+                        setSelectedQuote(null);
+                        void fetchInstrumentQuote(inst.canonical_code)
+                          .then((res) => {
+                            const q = res.live_quote ?? null;
+                            setSelectedQuote(q);
+                            if (q?.last_price && !entryPrice) {
+                              setEntryPrice(String(q.last_price));
+                            }
+                          })
+                          .catch(() => setSelectedQuote(null));
                       }}
                       className="w-full text-left px-3 py-2 text-xs hover:bg-muted flex items-center justify-between"
                     >
@@ -284,6 +297,11 @@ export function JournalView() {
                       <span className="text-[10px] text-muted-foreground">{inst.company_name}</span>
                     </button>
                   ))}
+                </div>
+              )}
+              {selectedInstrument && selectedQuote && (
+                <div className="mt-1 text-[11px] font-mono text-emerald-400">
+                  Live LTP: {formatCurrencyPrice(selectedQuote.last_price, selectedInstrument.currency)}
                 </div>
               )}
             </div>
@@ -322,7 +340,7 @@ export function JournalView() {
                 required
                 value={entryPrice}
                 onChange={(e) => setEntryPrice(e.target.value)}
-                placeholder="2940.00"
+                placeholder={selectedQuote ? String(selectedQuote.last_price) : "Entry price"}
                 className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
               />
             </div>

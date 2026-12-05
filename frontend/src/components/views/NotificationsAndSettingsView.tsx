@@ -20,6 +20,7 @@ import {
   deleteNotification,
   deletePriceAlert,
   evaluatePriceAlerts,
+  fetchInstrumentQuote,
   fetchPriceAlerts,
   markAllNotificationsRead,
   markNotificationRead,
@@ -29,6 +30,7 @@ import {
   updateUserPreferences,
   updateUserProfile,
   type InstrumentSummary,
+  type LiveQuoteSnapshot,
   type NotificationItem,
   type NotificationPreferences,
   type PriceAlertItem,
@@ -71,6 +73,8 @@ export function NotificationsView({
   const [stockQuery, setStockQuery] = useState("");
   const [stockMatches, setStockMatches] = useState<InstrumentSummary[]>([]);
   const [selectedInst, setSelectedInst] = useState<InstrumentSummary | null>(null);
+  const [selectedLiveQuote, setSelectedLiveQuote] = useState<LiveQuoteSnapshot | null>(null);
+  const [selectedQuoteLoading, setSelectedQuoteLoading] = useState(false);
   const [ruleType, setRuleType] = useState<"PRICE_ABOVE" | "PRICE_BELOW">("PRICE_ABOVE");
   const [thresholdPrice, setThresholdPrice] = useState("");
   const [rearm, setRearm] = useState(false);
@@ -145,6 +149,7 @@ export function NotificationsView({
       );
       setShowCreateAlert(false);
       setSelectedInst(null);
+      setSelectedLiveQuote(null);
       setStockQuery("");
       setThresholdPrice("");
       setRearm(false);
@@ -314,13 +319,39 @@ export function NotificationsView({
                     value={selectedInst ? `${selectedInst.canonical_code} (${selectedInst.company_name})` : stockQuery}
                     onChange={(e) => {
                       setSelectedInst(null);
+                      setSelectedLiveQuote(null);
                       void handleSearchStocks(e.target.value);
                     }}
-                    placeholder="e.g. RELIANCE, TATASTEEL, HAL..."
+                    placeholder="e.g. RELIANCE, TMPV, TMCV, TATASTEEL, HAL..."
                     required
                     className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-card font-mono outline-none focus:border-accent"
                   />
                 </div>
+                {selectedInst && (
+                  <div className="mt-1.5 flex items-center gap-2 text-[11px] font-mono">
+                    {selectedQuoteLoading ? (
+                      <span className="text-muted-foreground animate-pulse">Fetching live price...</span>
+                    ) : selectedLiveQuote ? (
+                      <>
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">
+                          Live LTP: {formatCurrencyPrice(selectedLiveQuote.last_price, selectedInst.currency)}
+                        </span>
+                        <span
+                          className={
+                            Number(selectedLiveQuote.change_pct) >= 0
+                              ? "text-emerald-400"
+                              : "text-red-400"
+                          }
+                        >
+                          ({Number(selectedLiveQuote.change_pct) >= 0 ? "+" : ""}
+                          {selectedLiveQuote.change_pct}%)
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">Live price unavailable</span>
+                    )}
+                  </div>
+                )}
                 {stockMatches.length > 0 && !selectedInst && (
                   <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-lg border border-border bg-card shadow-lg max-h-48 overflow-y-auto divide-y divide-border">
                     {stockMatches.map((inst) => (
@@ -330,6 +361,18 @@ export function NotificationsView({
                         onClick={() => {
                           setSelectedInst(inst);
                           setStockMatches([]);
+                          setSelectedLiveQuote(null);
+                          setSelectedQuoteLoading(true);
+                          void fetchInstrumentQuote(inst.canonical_code)
+                            .then((res) => {
+                              const q = res.live_quote ?? null;
+                              setSelectedLiveQuote(q);
+                              if (q?.last_price) {
+                                setThresholdPrice(String(q.last_price));
+                              }
+                            })
+                            .catch(() => setSelectedLiveQuote(null))
+                            .finally(() => setSelectedQuoteLoading(false));
                         }}
                         className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2"
                       >
@@ -354,14 +397,16 @@ export function NotificationsView({
               </div>
 
               <div>
-                <label className="text-[11px] text-muted-foreground block mb-1">Target Price (INR)</label>
+                <label className="text-[11px] text-muted-foreground block mb-1">
+                  Target Price ({selectedInst?.currency ?? "INR"})
+                </label>
                 <input
                   type="number"
                   step="any"
                   required
                   value={thresholdPrice}
                   onChange={(e) => setThresholdPrice(e.target.value)}
-                  placeholder="1350.00"
+                  placeholder={selectedLiveQuote ? String(selectedLiveQuote.last_price) : "Enter target"}
                   className="w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono"
                 />
               </div>

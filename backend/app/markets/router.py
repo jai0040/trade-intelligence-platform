@@ -13,6 +13,7 @@ from app.markets.schemas import (
     IndexSnapshotResponse,
     InstrumentBarsResponse,
     InstrumentDossierResponse,
+    InstrumentQuoteResponse,
     InstrumentSummaryResponse,
     MarketStatusResponse,
 )
@@ -20,6 +21,7 @@ from app.markets.service import (
     build_all_market_statuses,
     fetch_instrument_bars,
     fetch_instrument_dossier,
+    fetch_instrument_quote,
     fetch_market_indices,
     search_instruments,
 )
@@ -118,6 +120,23 @@ def get_instrument_bars_endpoint(
         settings=settings,
     )
     return InstrumentBarsResponse(**payload)
+
+
+@router.get("/instruments/{instrument_id}/quote", response_model=InstrumentQuoteResponse)
+def get_instrument_quote_endpoint(
+    instrument_id: str,
+    request: Request,
+    _auth: AuthContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_app_settings),
+) -> InstrumentQuoteResponse:
+    """Return real-time quote snapshot & freshness for a single resolved instrument."""
+    payload = fetch_instrument_quote(
+        instrument_id,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+        settings=settings,
+    )
+    return InstrumentQuoteResponse(**payload)
 
 
 @router.get("/instruments/{instrument_id}/dossier", response_model=InstrumentDossierResponse)
