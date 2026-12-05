@@ -45,14 +45,16 @@ function LoginFormContent() {
     <main className="min-h-screen flex items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-xl space-y-6">
         <div className="space-y-2 text-center">
-          <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
+          <img
+            src="/moneywell-logo.jpg"
+            alt="MoneyWell Investments"
+            className="mx-auto h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-500/40"
+          />
           <h1 className="text-2xl font-semibold tracking-tight">
-            Sign in to AI Trading Intelligence
+            Sign in to MoneyWell Investments
           </h1>
           <p className="text-sm text-muted-foreground">
-            Multi-Market Signals-Only Platform (India NSE/BSE &amp; US NASDAQ/NYSE)
+            Your trusted Investment Partner • Signals-Only Equity Intelligence
           </p>
         </div>
 

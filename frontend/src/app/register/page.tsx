@@ -44,12 +44,14 @@ export default function RegisterPage() {
     <main className="min-h-screen flex items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-xl space-y-6">
         <div className="space-y-2 text-center">
-          <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-            <UserPlus className="h-6 w-6" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight">Create Subscriber Account</h1>
+          <img
+            src="/moneywell-logo.jpg"
+            alt="MoneyWell Investments"
+            className="mx-auto h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-500/40"
+          />
+          <h1 className="text-2xl font-semibold tracking-tight">Join MoneyWell Investments</h1>
           <p className="text-sm text-muted-foreground">
-            Signals-only intelligence for Indian &amp; US equity markets. Never executes live orders.
+            Your trusted Investment Partner • Signals-only NSE/BSE equity intelligence. Never executes live orders.
           </p>
         </div>
 

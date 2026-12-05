@@ -251,17 +251,22 @@ export default function TradingIntelligenceDashboardPage() {
         </div>
       ) : !user ? (
         <section className="max-w-xl mx-auto my-12 rounded-2xl border border-border bg-card p-8 text-center space-y-5">
-          <div className="mx-auto h-12 w-12 rounded-xl bg-accent/15 text-accent flex items-center justify-center">
-            <Lock className="h-6 w-6" />
-          </div>
+          <img
+            src="/moneywell-logo.jpg"
+            alt="MoneyWell Investments"
+            className="mx-auto h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-500/40"
+          />
           <div className="space-y-2">
             <h1 className="text-2xl font-semibold tracking-tight">
-              AI Trading Intelligence Platform
+              MoneyWell Investments
             </h1>
+            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+              Your trusted Investment Partner
+            </p>
             <p className="text-sm text-muted-foreground">
               {ENABLE_US_MARKET
-                ? "Sign in with your subscriber account to access real-time India (NSE/BSE) & US (NASDAQ/NYSE) stock scans, risk-validated signals, TradingView charts, and AI analysis."
-                : "Sign in with your subscriber account to access real-time India (NSE/BSE) stock scans, risk-validated signals, TradingView charts, and AI analysis."}
+                ? "Sign in with your subscriber account to access real-time India (NSE/BSE) & US (NASDAQ/NYSE) stock scans, Order Flow & Zones, risk-validated signals, and live charts."
+                : "Sign in with your subscriber account to access real-time India (NSE/BSE) stock scans, Order Flow & Zones, risk-validated signals, and live charts."}
             </p>
           </div>
           <div className="flex items-center justify-center gap-3">

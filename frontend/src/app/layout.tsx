@@ -3,9 +3,12 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AI Trading Intelligence — Multi-Market SaaS Platform",
+  title: "MoneyWell Investments — Equity & Order Flow Intelligence",
   description:
-    "Signals-Only AI Trading Intelligence platform for Indian (NSE/BSE) and US (NASDAQ/NYSE) equity markets.",
+    "Signals-Only market intelligence, EMA Trend & Momentum screener, and live Order Flow & Zones for Indian (NSE/BSE) equity markets.",
+  icons: {
+    icon: "/moneywell-logo.jpg",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

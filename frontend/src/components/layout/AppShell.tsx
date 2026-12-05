@@ -153,15 +153,17 @@ export function AppShell({
     <div className="min-h-screen bg-background text-foreground flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/70 backdrop-blur">
-        <div className="h-16 px-5 flex items-center justify-between border-b border-border">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-accent/15 border border-accent/40 flex items-center justify-center">
-              <Activity className="h-4 w-4 text-accent" />
-            </div>
-            <div>
-              <div className="text-sm font-semibold tracking-tight">TradeIntel AI</div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                {ENABLE_US_MARKET ? "Multi-Market SaaS" : "India Equity SaaS"}
+        <div className="h-16 px-4 flex items-center justify-between border-b border-border">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/moneywell-logo.jpg"
+              alt="MoneyWell Investments"
+              className="h-10 w-10 rounded-full object-cover shrink-0 shadow-sm ring-1 ring-amber-500/40"
+            />
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-tight truncate">MoneyWell</div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground truncate">
+                Investments • {ENABLE_US_MARKET ? "Multi-Market" : "NSE/BSE"}
               </div>
             </div>
           </div>
@@ -228,7 +230,14 @@ export function AppShell({
           <div className="fixed inset-0 bg-black/60" onClick={() => setMobileMenuOpen(false)} />
           <div className="relative z-10 w-72 max-w-[85vw] bg-card border-r border-border flex flex-col">
             <div className="h-16 px-4 flex items-center justify-between border-b border-border">
-              <span className="text-sm font-semibold">TradeIntel AI</span>
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/moneywell-logo.jpg"
+                  alt="MoneyWell Investments"
+                  className="h-9 w-9 rounded-full object-cover shrink-0 ring-1 ring-amber-500/40"
+                />
+                <span className="text-sm font-bold tracking-tight">MoneyWell Investments</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
