@@ -716,7 +716,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
 
         # Fetch a wide enough window on cache miss so scanner, entry, timemachine, and charts share cache
         default_lookback_days = (
-            365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
+            365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (14 if timeframe in {"5m", "10m", "15m"} else 7))
         )
         fetch_start_utc = min(start_utc, end_utc - timedelta(days=default_lookback_days))
         cache_key = (instrument.instrument_id, timeframe)

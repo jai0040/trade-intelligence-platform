@@ -94,7 +94,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
       const res = await fetchInstrumentBars(
         signal.instrument_id,
         timeframe,
-        timeframe === "1d" ? 260 : 220
+        timeframe === "1d" ? 260 : 380
       );
       if (!isCancelled()) {
         setBars(res.bars);

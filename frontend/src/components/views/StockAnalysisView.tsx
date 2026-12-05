@@ -114,7 +114,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
     if (isInitial) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 220);
+      const res = await fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 380);
       if (!isCancelled()) {
         setBars(res.bars);
         setLiveQuote(res.live_quote ?? null);
@@ -279,7 +279,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h2 className="text-lg font-bold font-mono">{selected.canonical_code}</h2>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
                     {selected.exchange_code} • AngelOne + Market Data
                   </span>
                   {perf?.trend_label && (
@@ -287,10 +287,10 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                       className={cn(
                         "px-2 py-0.5 rounded text-[10px] font-semibold font-mono",
                         perf.trend_label.includes("Bullish")
-                          ? "bg-emerald-500/15 text-emerald-400"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                           : perf.trend_label.includes("Bearish")
-                            ? "bg-red-500/15 text-red-400"
-                            : "bg-amber-500/15 text-amber-400"
+                            ? "bg-red-500/15 text-red-700 dark:text-red-400"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
                       )}
                     >
                       {perf.trend_label}
@@ -311,7 +311,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                   <div
                     className={cn(
                       "text-xs font-semibold",
-                      liveChange >= 0 ? "text-emerald-400" : "text-red-400"
+                      liveChange >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
                     )}
                   >
                     {liveChange >= 0 ? "+" : ""}
@@ -381,7 +381,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
               <div>
                 <h3 className="text-sm font-semibold flex items-center gap-2">
                   <span>Live Candlestick &amp; Volume Chart</span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-400">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     REAL-TIME 5S
                   </span>

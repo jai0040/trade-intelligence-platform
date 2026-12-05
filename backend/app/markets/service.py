@@ -508,7 +508,7 @@ def fetch_instrument_bars(
     target, provider = _resolve_target_instrument(instrument_id, providers)
 
     lookback_days = (
-        365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
+        365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (14 if timeframe in {"5m", "10m", "15m"} else 7))
     )
     start_utc = now - timedelta(days=lookback_days)
     t0 = time.perf_counter()

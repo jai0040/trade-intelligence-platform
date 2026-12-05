@@ -525,9 +525,12 @@ export function CandlestickSignalChart({
 
     if (showMarkers) {
       const markers: SeriesMarker<Time>[] = [];
+      let lastMarkerIdx = -10;
       for (let i = 21; i < normalized.length; i += 1) {
+        if (i - lastMarkerIdx < 6) continue;
         const e10 = ema10Vals[i];
         const e20 = ema20Vals[i];
+        const e50 = ema50Vals[i];
         const pe10 = ema10Vals[i - 1];
         const pe20 = ema20Vals[i - 1];
         const e200 = ema200Vals[i];
@@ -538,22 +541,38 @@ export function CandlestickSignalChart({
           Math.min(20, i);
         const volOk = avgVol20 <= 0 || normalized[i].volume >= avgVol20;
 
-        if (pe10 <= pe20 && e10 > e20 && (e200 === null || closes[i] > e200) && (rsi === null || rsi > 50) && volOk) {
+        if (
+          pe10 <= pe20 &&
+          e10 > e20 &&
+          (e50 === null || e20 >= e50 * 0.998) &&
+          (e200 === null || closes[i] > e200) &&
+          (rsi === null || rsi > 50) &&
+          volOk
+        ) {
           markers.push({
             time: normalized[i].time,
             position: "belowBar",
             color: "#38BDF8",
             shape: "arrowUp",
-            text: "EMA",
+            text: "BUY",
           });
-        } else if (pe10 >= pe20 && e10 < e20 && (e200 === null || closes[i] < e200) && (rsi === null || rsi < 50) && volOk) {
+          lastMarkerIdx = i;
+        } else if (
+          pe10 >= pe20 &&
+          e10 < e20 &&
+          (e50 === null || e20 <= e50 * 1.002) &&
+          (e200 === null || closes[i] < e200) &&
+          (rsi === null || rsi < 50) &&
+          volOk
+        ) {
           markers.push({
             time: normalized[i].time,
             position: "aboveBar",
             color: "#F43F5E",
             shape: "arrowDown",
-            text: "EMA",
+            text: "SELL",
           });
+          lastMarkerIdx = i;
         }
       }
       candleSeries.setMarkers(markers);
@@ -674,106 +693,91 @@ export function CandlestickSignalChart({
   const sym = currency === "INR" ? "₹" : "$";
 
   return (
-    <div
-      className="relative w-full rounded-xl overflow-hidden border border-border bg-[#131722]"
-      style={{ height, minHeight: height }}
-    >
-      {/* Top-Left Live OHLCV + Volume Legend HUD */}
-      <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-[#131722]/85 px-2.5 py-1 text-[11px] font-mono backdrop-blur-sm border border-white/5">
-        <span className="text-slate-300 font-semibold">
-          {activeStats.timeText} {currency === "INR" ? "IST" : "ET"}
-        </span>
-        <span className="text-slate-400">
-          O <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.open.toFixed(2)}</span>
-        </span>
-        <span className="text-slate-400">
-          H <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.high.toFixed(2)}</span>
-        </span>
-        <span className="text-slate-400">
-          L <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.low.toFixed(2)}</span>
-        </span>
-        <span className="text-slate-400">
-          C{" "}
-          <span className={isUp ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
-            {sym}{activeStats.close.toFixed(2)}
+    <div className="w-full rounded-xl overflow-hidden border border-border bg-[#131722]">
+      {/* Non-overlapping Top OHLCV + EMA / RSI Toolbar Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#10141f] px-3 py-2 text-[11px] font-mono">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-slate-200 font-semibold">
+            {activeStats.timeText} {currency === "INR" ? "IST" : "ET"}
           </span>
-        </span>
-        <span className={activeStats.change >= 0 ? "text-emerald-400" : "text-red-400"}>
-          {activeStats.change >= 0 ? "+" : ""}
-          {activeStats.change.toFixed(2)} ({activeStats.changePct >= 0 ? "+" : ""}
-          {activeStats.changePct.toFixed(2)}%)
-        </span>
-        <span className="text-slate-400">
-          Vol <span className="text-sky-300">{formatVolume(activeStats.volume)}</span>
-        </span>
-        {(isLive || !activeStats.isComplete) && (
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            LIVE
+          <span className="text-slate-400">
+            O <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.open.toFixed(2)}</span>
           </span>
-        )}
-        {latestIndicators.rsi14 !== null && (
-          <span className="text-slate-300 border-l border-white/10 pl-2">
-            RSI{" "}
-            <span
-              className={
-                latestIndicators.rsi14 >= 50 ? "text-emerald-400 font-bold" : "text-red-400 font-bold"
-              }
-            >
-              {latestIndicators.rsi14.toFixed(1)}
+          <span className="text-slate-400">
+            H <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.high.toFixed(2)}</span>
+          </span>
+          <span className="text-slate-400">
+            L <span className={isUp ? "text-emerald-400" : "text-red-400"}>{sym}{activeStats.low.toFixed(2)}</span>
+          </span>
+          <span className="text-slate-400">
+            C{" "}
+            <span className={isUp ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
+              {sym}{activeStats.close.toFixed(2)}
             </span>
-            {latestIndicators.rsiMa14 !== null && (
-              <span className="text-slate-400"> / MA {latestIndicators.rsiMa14.toFixed(1)}</span>
-            )}
           </span>
-        )}
-      </div>
+          <span className={activeStats.change >= 0 ? "text-emerald-400" : "text-red-400"}>
+            {activeStats.change >= 0 ? "+" : ""}
+            {activeStats.change.toFixed(2)} ({activeStats.changePct >= 0 ? "+" : ""}
+            {activeStats.changePct.toFixed(2)}%)
+          </span>
+          <span className="text-slate-400">
+            Vol <span className="text-sky-300">{formatVolume(activeStats.volume)}</span>
+          </span>
+          {(isLive || !activeStats.isComplete) && (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              LIVE
+            </span>
+          )}
+        </div>
 
-      {/* Top-Right EMA & Signal Arrows Overlay Bar */}
-      <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5 rounded-md bg-[#131722]/85 px-2 py-1 text-[10px] font-mono backdrop-blur-sm border border-white/10">
-        {showEma && (
-          <div className="hidden sm:flex items-center gap-2 pr-1.5 border-r border-white/10">
-            <span className="text-amber-400">
-              E10 {latestIndicators.ema10 ? latestIndicators.ema10.toFixed(1) : "—"}
-            </span>
-            <span className="text-sky-400">
-              E20 {latestIndicators.ema20 ? latestIndicators.ema20.toFixed(1) : "—"}
-            </span>
-            <span className="text-purple-400">
-              E50 {latestIndicators.ema50 ? latestIndicators.ema50.toFixed(1) : "—"}
-            </span>
-            <span className="text-rose-400">
-              E200 {latestIndicators.ema200 ? latestIndicators.ema200.toFixed(1) : "—"}
-            </span>
+        <div className="flex flex-wrap items-center gap-2 text-[10px]">
+          {showEma && (
+            <div className="flex flex-wrap items-center gap-2 pr-2 border-r border-white/10">
+              <span className="text-amber-400">
+                E10 {latestIndicators.ema10 ? latestIndicators.ema10.toFixed(1) : "—"}
+              </span>
+              <span className="text-sky-400">
+                E20 {latestIndicators.ema20 ? latestIndicators.ema20.toFixed(1) : "—"}
+              </span>
+              <span className="text-purple-400">
+                E50 {latestIndicators.ema50 ? latestIndicators.ema50.toFixed(1) : "—"}
+              </span>
+              <span className="text-rose-400">
+                E200 {latestIndicators.ema200 ? latestIndicators.ema200.toFixed(1) : "—"}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowEma((v) => !v)}
+              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                showEma ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              EMAs
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMarkers((v) => !v)}
+              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                showMarkers ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Signals
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRsiPane((v) => !v)}
+              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                showRsiPane ? "bg-purple-500/20 text-purple-300" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              RSI
+            </button>
           </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowEma((v) => !v)}
-          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
-            showEma ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          EMAs
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowMarkers((v) => !v)}
-          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
-            showMarkers ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          Signals
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowRsiPane((v) => !v)}
-          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
-            showRsiPane ? "bg-purple-500/20 text-purple-300" : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          RSI
-        </button>
+        </div>
       </div>
 
       <div ref={containerRef} style={{ height: mainHeight }} className="w-full" />
