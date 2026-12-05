@@ -109,7 +109,14 @@ class InstrumentPerformanceMetrics(BaseModel):
     sma_20: Decimal | None = None
     sma_50: Decimal | None = None
     sma_200: Decimal | None = None
+    ema_10: Decimal | None = None
+    ema_20: Decimal | None = None
+    ema_50: Decimal | None = None
+    ema_200: Decimal | None = None
+    pct_from_ema200: Decimal | None = None
+    ema_alignment: str | None = None
     rsi_14: Decimal | None = None
+    rsi_ma_14: Decimal | None = None
     trend_label: str = "Neutral"
 
 

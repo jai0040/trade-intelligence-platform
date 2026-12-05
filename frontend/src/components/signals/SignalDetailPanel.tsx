@@ -91,7 +91,11 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
     }
     setBarsError(null);
     try {
-      const res = await fetchInstrumentBars(signal.instrument_id, timeframe, 180);
+      const res = await fetchInstrumentBars(
+        signal.instrument_id,
+        timeframe,
+        timeframe === "1d" ? 260 : 220
+      );
       if (!isCancelled()) {
         setBars(res.bars);
         setLiveQuote(res.live_quote ?? null);
@@ -404,6 +408,40 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                 <span className="text-muted-foreground text-[10px] font-semibold">R:R:</span>
                 <span className="text-foreground font-bold">{signal.risk_reward_ratio}R</span>
               </div>
+              {signal.technical_indicators?.ema_alignment && (
+                <>
+                  <span className="text-muted-foreground/30">•</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground text-[10px] font-semibold">EMA:</span>
+                    <span
+                      className={cn(
+                        "font-bold",
+                        signal.technical_indicators.ema_alignment.startsWith("BULLISH")
+                          ? "text-emerald-400"
+                          : signal.technical_indicators.ema_alignment.startsWith("BEARISH")
+                            ? "text-red-400"
+                            : "text-foreground"
+                      )}
+                    >
+                      {signal.technical_indicators.ema_alignment}
+                    </span>
+                  </div>
+                </>
+              )}
+              {signal.technical_indicators?.rsi_14 && (
+                <>
+                  <span className="text-muted-foreground/30">•</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground text-[10px] font-semibold">RSI:</span>
+                    <span className="text-foreground font-bold">
+                      {signal.technical_indicators.rsi_14}
+                      {signal.technical_indicators.rsi_ma_14
+                        ? ` / MA ${signal.technical_indicators.rsi_ma_14}`
+                        : ""}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="relative rounded-xl overflow-hidden">

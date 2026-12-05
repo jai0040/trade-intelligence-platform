@@ -1,4 +1,4 @@
-"""Stateless wrapper for trader-scanner supporting India & US daily and ORB setups (BUY/SELL/WATCH)."""
+"""Stateless wrapper for trader-scanner supporting Daily Swing, EMA Trend & Momentum, and Intraday ORB setups."""
 
 from __future__ import annotations
 
@@ -7,51 +7,18 @@ from decimal import Decimal
 from typing import Any
 
 from data_providers.freshness import evaluate_quote_freshness, filter_completed_bars
-from domain.models import AssetType, OHLCVBar, SignalType
+from domain.models import AssetType, SignalType
+from signal_engine.indicators import (
+    compute_atr,
+    compute_rsi_series,
+    compute_sma,
+    evaluate_ema_trend_momentum,
+)
 from skill_wrappers.base import BaseSkill, SkillContext, SkillResult
 
 
-def _sma(values: list[Decimal], period: int) -> Decimal:
-    window = values[-period:]
-    return sum(window, Decimal("0")) / Decimal(len(window))
-
-
-def _atr(bars: list[OHLCVBar], period: int = 14) -> Decimal:
-    if len(bars) < 2:
-        return Decimal("0")
-    trs: list[Decimal] = []
-    for idx in range(1, len(bars)):
-        curr = bars[idx]
-        prev_close = bars[idx - 1].close
-        tr = max(
-            curr.high - curr.low,
-            abs(curr.high - prev_close),
-            abs(curr.low - prev_close),
-        )
-        trs.append(tr)
-    window = trs[-period:]
-    return sum(window, Decimal("0")) / Decimal(len(window))
-
-
-def _rsi(closes: list[Decimal], period: int = 14) -> Decimal:
-    if len(closes) <= period:
-        return Decimal("50")
-    gains: list[Decimal] = []
-    losses: list[Decimal] = []
-    for idx in range(len(closes) - period, len(closes)):
-        delta = closes[idx] - closes[idx - 1]
-        gains.append(max(delta, Decimal("0")))
-        losses.append(max(-delta, Decimal("0")))
-    avg_gain = sum(gains, Decimal("0")) / Decimal(period)
-    avg_loss = sum(losses, Decimal("0")) / Decimal(period)
-    if avg_loss == Decimal("0"):
-        return Decimal("100")
-    rs = avg_gain / avg_loss
-    return Decimal("100") - (Decimal("100") / (Decimal("1") + rs))
-
-
 class ScannerSkillWrapper(BaseSkill):
-    """Scans India & US equities and ETFs for daily technical setups and intraday ORB setups."""
+    """Scans India & US equities and ETFs for daily, EMA Trend & Momentum, and intraday setups."""
 
     skill_name = "trader-scanner"
 
@@ -81,7 +48,7 @@ class ScannerSkillWrapper(BaseSkill):
                 warnings.append(f"{inst.canonical_code}: skipped due to stale/missing quote")
                 continue
 
-            daily_start = ctx.as_of_utc - timedelta(days=90)
+            daily_start = ctx.as_of_utc - timedelta(days=365)
             raw_daily = ctx.data_provider.get_bars(inst, "1d", daily_start, ctx.as_of_utc)
             daily_bars = filter_completed_bars(raw_daily)
             if len(daily_bars) < 22:
@@ -92,18 +59,22 @@ class ScannerSkillWrapper(BaseSkill):
             last_bar = daily_bars[-1]
             prev_20_high = max(b.close for b in daily_bars[-21:-1])
             prev_20_low = min(b.close for b in daily_bars[-21:-1])
-            sma_20 = _sma(closes, 20)
-            atr_14 = _atr(daily_bars, 14)
-            rsi_14 = _rsi(closes, 14)
+            sma_20 = compute_sma(closes, 20) or last_bar.close
+            atr_14 = compute_atr(daily_bars, 14)
+            rsi_series = compute_rsi_series(closes, 14)
+            rsi_14 = rsi_series[-1] or Decimal("50.00")
             avg_vol_20 = sum(b.volume for b in daily_bars[-21:-1]) / max(1, len(daily_bars[-21:-1]))
             vol_ratio = Decimal(str(round(last_bar.volume / max(1.0, avg_vol_20), 2)))
 
+            daily_ema_eval = evaluate_ema_trend_momentum(daily_bars, timeframe="1d")
+            active_eval = daily_ema_eval
             setup_type: str | None = None
             signal_bias: str = SignalType.WATCH.value
             level_price: Decimal = last_bar.close
+            setup_timeframe: str = "1d"
 
             if mode == "orb":
-                intraday_start = ctx.as_of_utc - timedelta(days=2)
+                intraday_start = ctx.as_of_utc - timedelta(days=5)
                 raw_5m = ctx.data_provider.get_bars(inst, "5m", intraday_start, ctx.as_of_utc)
                 bars_5m = filter_completed_bars(raw_5m, as_of_utc=ctx.as_of_utc)
                 if len(bars_5m) >= 4:
@@ -112,22 +83,50 @@ class ScannerSkillWrapper(BaseSkill):
                     or_high = max(b.high for b in or_bars)
                     or_low = min(b.low for b in or_bars)
                     latest_5m = bars_5m[-1]
+                    intraday_eval = evaluate_ema_trend_momentum(
+                        bars_5m,
+                        timeframe="5m",
+                        high_52w=daily_ema_eval.get("fifty_two_week_high"),
+                        low_52w=daily_ema_eval.get("fifty_two_week_low"),
+                    )
+                    if intraday_eval.get("ready"):
+                        active_eval = intraday_eval
+
                     if latest_5m.close > or_high:
                         setup_type = "orb_15m_breakout"
                         signal_bias = SignalType.BUY.value
                         level_price = or_high
+                        setup_timeframe = "5m"
                     elif latest_5m.close < or_low:
                         setup_type = "orb_15m_breakdown"
                         signal_bias = SignalType.SELL.value
                         level_price = or_low
+                        setup_timeframe = "5m"
+                    elif intraday_eval.get("matched_setup") == "ema_trend_momentum":
+                        setup_type = "ema_trend_momentum"
+                        signal_bias = str(intraday_eval["signal_bias"])
+                        level_price = Decimal(str(intraday_eval["level_price"]))
+                        setup_timeframe = "5m"
                     elif latest_5m.close >= or_high * Decimal("0.996"):
                         setup_type = "orb_15m_approaching"
                         signal_bias = SignalType.WATCH.value
                         level_price = or_high
+                        setup_timeframe = "5m"
+                    elif intraday_eval.get("matched_setup") == "ema_trend_watch":
+                        setup_type = "ema_trend_watch"
+                        signal_bias = SignalType.WATCH.value
+                        level_price = Decimal(str(intraday_eval["level_price"]))
+                        setup_timeframe = "5m"
 
-            # Daily setups (also fallback if mode == 'daily')
+            # Daily setups (mode == 'daily', or fallback when intraday had no signal)
             if setup_type is None:
-                if last_bar.close > prev_20_high:
+                active_eval = daily_ema_eval
+                setup_timeframe = "1d"
+                if daily_ema_eval.get("matched_setup") == "ema_trend_momentum":
+                    setup_type = "ema_trend_momentum"
+                    signal_bias = str(daily_ema_eval["signal_bias"])
+                    level_price = Decimal(str(daily_ema_eval["level_price"]))
+                elif last_bar.close > prev_20_high:
                     setup_type = "20d_breakout"
                     signal_bias = SignalType.BUY.value
                     level_price = prev_20_high
@@ -143,6 +142,10 @@ class ScannerSkillWrapper(BaseSkill):
                     setup_type = "oversold_bounce"
                     signal_bias = SignalType.BUY.value
                     level_price = last_bar.low
+                elif daily_ema_eval.get("matched_setup") == "ema_trend_watch":
+                    setup_type = "ema_trend_watch"
+                    signal_bias = SignalType.WATCH.value
+                    level_price = Decimal(str(daily_ema_eval["level_price"]))
                 elif last_bar.close > sma_20 and vol_ratio >= Decimal("1.10"):
                     setup_type = "bull_flag"
                     signal_bias = SignalType.WATCH.value
@@ -160,14 +163,24 @@ class ScannerSkillWrapper(BaseSkill):
                         "company_name": inst.company_name,
                         "currency": inst.currency,
                         "mode": mode,
+                        "timeframe": setup_timeframe,
                         "setup_type": setup_type,
                         "signal_bias": signal_bias,
                         "level_price": ctx.market_adapter.round_to_tick(level_price, inst, "nearest"),
                         "last_price": quote.last_price,
                         "atr_14": atr_14.quantize(Decimal("0.0001")),
                         "sma_20": sma_20.quantize(Decimal("0.0001")),
-                        "rsi_14": rsi_14.quantize(Decimal("0.01")),
-                        "volume_ratio": vol_ratio,
+                        "rsi_14": (active_eval.get("rsi_14") or rsi_14).quantize(Decimal("0.01")),
+                        "rsi_ma_14": active_eval.get("rsi_ma_14"),
+                        "ema_10": active_eval.get("ema_10"),
+                        "ema_20": active_eval.get("ema_20"),
+                        "ema_50": active_eval.get("ema_50"),
+                        "ema_200": active_eval.get("ema_200"),
+                        "pct_from_ema200": active_eval.get("pct_from_ema200"),
+                        "ema_alignment": active_eval.get("ema_alignment"),
+                        "ema_cross": active_eval.get("ema_cross"),
+                        "pct_from_52w_high": active_eval.get("pct_from_52w_high"),
+                        "volume_ratio": active_eval.get("volume_ratio") or vol_ratio,
                         "quote_timestamp_utc": quote.quote_timestamp_utc,
                         "source_provider": quote.source_provider,
                     }

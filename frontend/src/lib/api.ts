@@ -158,6 +158,7 @@ export interface ScannerHit {
   company_name: string;
   currency: "INR" | "USD";
   mode: string;
+  timeframe?: string;
   setup_type: string;
   signal_bias: "BUY" | "SELL" | "WATCH";
   level_price: string;
@@ -165,6 +166,15 @@ export interface ScannerHit {
   atr_14: string;
   sma_20: string;
   rsi_14: string;
+  rsi_ma_14?: string | null;
+  ema_10?: string | null;
+  ema_20?: string | null;
+  ema_50?: string | null;
+  ema_200?: string | null;
+  pct_from_ema200?: string | null;
+  ema_alignment?: string | null;
+  ema_cross?: string | null;
+  pct_from_52w_high?: string | null;
   volume_ratio: string;
   quote_timestamp_utc: string;
   source_provider: string;
@@ -444,7 +454,14 @@ export interface InstrumentPerformanceMetrics {
   sma_20: string | null;
   sma_50: string | null;
   sma_200: string | null;
+  ema_10?: string | null;
+  ema_20?: string | null;
+  ema_50?: string | null;
+  ema_200?: string | null;
+  pct_from_ema200?: string | null;
+  ema_alignment?: string | null;
   rsi_14: string | null;
+  rsi_ma_14?: string | null;
   trend_label: string;
 }
 

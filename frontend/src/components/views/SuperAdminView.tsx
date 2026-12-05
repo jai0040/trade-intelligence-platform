@@ -781,14 +781,22 @@ export function SuperAdminView() {
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <h2 className="text-sm font-semibold">Celery DAG Workflow Invocations</h2>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => handleTriggerWorkflow("IN", "orb")}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90"
               >
                 <Play className="h-3.5 w-3.5" />
-                <span>Trigger India ORB</span>
+                <span>Trigger India Intraday (ORB + EMA 5m)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTriggerWorkflow("IN", "daily")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-accent/50 bg-accent/10 text-accent text-xs font-semibold hover:bg-accent/20"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Trigger India Daily Swing (EMA 1d)</span>
               </button>
               {ENABLE_US_MARKET && (
                 <button

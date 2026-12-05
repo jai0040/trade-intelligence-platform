@@ -19,26 +19,36 @@ class ExitSkillWrapper(BaseSkill):
         signal_type = str(payload.get("signal_type", SignalType.BUY.value)).upper()
         entry_price = Decimal(str(payload["entry_price"]))
         atr_14 = Decimal(str(payload.get("atr_14", "0")))
-        target_rr = Decimal(str(payload.get("target_rr", "1.5")))
-        atr_stop_mult = Decimal(str(payload.get("atr_stop_mult", "1.00")))
-        max_1day_target_pct = Decimal(str(payload.get("max_1day_target_pct", "0.018")))
+        timeframe = str(payload.get("timeframe", "5m")).lower()
+        target_rr = Decimal(str(payload.get("target_rr", "2.0" if timeframe == "1d" else "1.5")))
+        atr_stop_mult = Decimal(str(payload.get("atr_stop_mult", "1.25" if timeframe == "1d" else "1.00")))
+        max_1day_target_pct = Decimal(
+            str(payload.get("max_1day_target_pct", "0.060" if timeframe == "1d" else "0.018"))
+        )
 
         if entry_price <= Decimal("0"):
             raise ValueError("entry_price must be strictly positive.")
 
-        # Default fallback risk distance = 1.0% if ATR is tiny/missing for clean 1-day intraday geometry
-        raw_risk = atr_14 * atr_stop_mult if atr_14 > Decimal("0") else entry_price * Decimal("0.010")
-        # Clamp raw risk between 0.5% and 2.5% of entry price for clean 1-day intraday geometry
+        # Default fallback risk distance = 1.5% swing (1d) or 1.0% intraday if ATR is tiny/missing
+        raw_risk = (
+            atr_14 * atr_stop_mult
+            if atr_14 > Decimal("0")
+            else entry_price * Decimal("0.015" if timeframe == "1d" else "0.010")
+        )
+        # Clamp raw risk between 0.5% and 4.0% (swing) / 2.5% (intraday) of entry price
         min_risk = entry_price * Decimal("0.005")
-        max_risk = entry_price * Decimal("0.025")
+        max_risk = entry_price * Decimal("0.040" if timeframe == "1d" else "0.025")
         raw_risk = max(min_risk, min(max_risk, raw_risk))
 
         entry_rounded = ctx.market_adapter.round_to_tick(entry_price, inst, "nearest")
 
-        # 1-day target cap: maximum expected single-day move (e.g. 1.8% of entry price, or 1.0 * ATR)
-        max_1day_move = entry_rounded * max_1day_target_pct
+        # Target cap: expected move scaled cleanly for intraday (1d cap) vs daily swing (3x ATR / 6%)
+        max_move_cap = entry_rounded * max_1day_target_pct
         if atr_14 > Decimal("0"):
-            max_1day_move = min(max_1day_move, atr_14 * Decimal("1.0"))
+            atr_cap = atr_14 * (Decimal("3.0") if timeframe == "1d" else Decimal("1.0"))
+            max_1day_move = min(max_move_cap, atr_cap)
+        else:
+            max_1day_move = max_move_cap
 
         if signal_type == SignalType.SELL.value:
             # Short trade: stop ABOVE entry (rounded UP conservatively)

@@ -8,6 +8,8 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type SeriesMarker,
+  type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { OHLCVBarItem } from "@/lib/api";
@@ -83,6 +85,43 @@ function formatVolume(vol: number): string {
   return String(Math.round(vol));
 }
 
+function calcEmaSeries(closes: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (period <= 0 || closes.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i += 1) sum += closes[i];
+  let ema = sum / period;
+  const k = 2 / (period + 1);
+  out[period - 1] = ema;
+  for (let i = period; i < closes.length; i += 1) {
+    ema = closes[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+
+function calcRsiSeries(closes: number[], period = 14): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (closes.length <= period) return out;
+  let gains = 0;
+  let losses = 0;
+  for (let i = 1; i <= period; i += 1) {
+    const d = closes[i] - closes[i - 1];
+    if (d >= 0) gains += d;
+    else losses += -d;
+  }
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
+  out[period] = avgLoss <= 1e-12 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  for (let i = period + 1; i < closes.length; i += 1) {
+    const d = closes[i] - closes[i - 1];
+    avgGain = (avgGain * (period - 1) + Math.max(d, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = avgLoss <= 1e-12 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+
 export function CandlestickSignalChart({
   bars,
   symbolKey = "",
@@ -99,10 +138,24 @@ export function CandlestickSignalChart({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const boundsSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema10SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastViewKeyRef = useRef<string>("");
   const barLookupRef = useRef<Map<number, { bar: OHLCVBarItem; prevClose: number }>>(new Map());
   const [hovered, setHovered] = useState<HoveredBarStats | null>(null);
+  const [showEma, setShowEma] = useState(true);
+  const [showMarkers, setShowMarkers] = useState(true);
+  const [latestIndicators, setLatestIndicators] = useState<{
+    ema10: number | null;
+    ema20: number | null;
+    ema50: number | null;
+    ema200: number | null;
+    rsi14: number | null;
+    rsiMa14: number | null;
+  }>({ ema10: null, ema20: null, ema50: null, ema200: null, rsi14: null, rsiMa14: null });
 
   // 1. Initialize chart once per container/height/currency/timeframe
   useEffect(() => {
@@ -175,6 +228,31 @@ export function CandlestickSignalChart({
       crosshairMarkerVisible: false,
     });
 
+    const ema10Series = chart.addLineSeries({
+      color: "#F59E0B",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ema20Series = chart.addLineSeries({
+      color: "#38BDF8",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ema50Series = chart.addLineSeries({
+      color: "#A855F7",
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ema200Series = chart.addLineSeries({
+      color: "#F43F5E",
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
         setHovered(null);
@@ -209,6 +287,10 @@ export function CandlestickSignalChart({
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
     boundsSeriesRef.current = boundsSeries;
+    ema10SeriesRef.current = ema10Series;
+    ema20SeriesRef.current = ema20Series;
+    ema50SeriesRef.current = ema50Series;
+    ema200SeriesRef.current = ema200Series;
     priceLinesRef.current = [];
     lastViewKeyRef.current = "";
 
@@ -226,6 +308,10 @@ export function CandlestickSignalChart({
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       boundsSeriesRef.current = null;
+      ema10SeriesRef.current = null;
+      ema20SeriesRef.current = null;
+      ema50SeriesRef.current = null;
+      ema200SeriesRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
@@ -283,6 +369,80 @@ export function CandlestickSignalChart({
         color: pt.close >= pt.open ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)",
       }))
     );
+
+    const closes = normalized.map((p) => p.close);
+    const ema10Vals = calcEmaSeries(closes, 10);
+    const ema20Vals = calcEmaSeries(closes, 20);
+    const ema50Vals = calcEmaSeries(closes, 50);
+    const ema200Vals = calcEmaSeries(closes, 200);
+    const rsiVals = calcRsiSeries(closes, 14);
+    const validRsi = rsiVals.filter((v): v is number => v !== null);
+    const latestRsi = rsiVals[rsiVals.length - 1] ?? null;
+    const rsiMa14 =
+      validRsi.length >= 14
+        ? validRsi.slice(-14).reduce((acc, v) => acc + v, 0) / 14
+        : validRsi.length > 0
+          ? validRsi.reduce((acc, v) => acc + v, 0) / validRsi.length
+          : null;
+
+    setLatestIndicators({
+      ema10: ema10Vals[ema10Vals.length - 1] ?? null,
+      ema20: ema20Vals[ema20Vals.length - 1] ?? null,
+      ema50: ema50Vals[ema50Vals.length - 1] ?? null,
+      ema200: ema200Vals[ema200Vals.length - 1] ?? null,
+      rsi14: latestRsi,
+      rsiMa14,
+    });
+
+    const toLineData = (vals: (number | null)[]) =>
+      showEma
+        ? normalized
+            .map((pt, i) => (vals[i] !== null ? { time: pt.time, value: vals[i] as number } : null))
+            .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+        : [];
+
+    ema10SeriesRef.current?.setData(toLineData(ema10Vals));
+    ema20SeriesRef.current?.setData(toLineData(ema20Vals));
+    ema50SeriesRef.current?.setData(toLineData(ema50Vals));
+    ema200SeriesRef.current?.setData(toLineData(ema200Vals));
+
+    if (showMarkers) {
+      const markers: SeriesMarker<Time>[] = [];
+      for (let i = 21; i < normalized.length; i += 1) {
+        const e10 = ema10Vals[i];
+        const e20 = ema20Vals[i];
+        const pe10 = ema10Vals[i - 1];
+        const pe20 = ema20Vals[i - 1];
+        const e200 = ema200Vals[i];
+        const rsi = rsiVals[i];
+        if (e10 === null || e20 === null || pe10 === null || pe20 === null) continue;
+        const avgVol20 =
+          normalized.slice(Math.max(0, i - 20), i).reduce((acc, b) => acc + b.volume, 0) /
+          Math.min(20, i);
+        const volOk = avgVol20 <= 0 || normalized[i].volume >= avgVol20;
+
+        if (pe10 <= pe20 && e10 > e20 && (e200 === null || closes[i] > e200) && (rsi === null || rsi > 50) && volOk) {
+          markers.push({
+            time: normalized[i].time,
+            position: "belowBar",
+            color: "#38BDF8",
+            shape: "arrowUp",
+            text: "EMA",
+          });
+        } else if (pe10 >= pe20 && e10 < e20 && (e200 === null || closes[i] < e200) && (rsi === null || rsi < 50) && volOk) {
+          markers.push({
+            time: normalized[i].time,
+            position: "aboveBar",
+            color: "#F43F5E",
+            shape: "arrowDown",
+            text: "EMA",
+          });
+        }
+      }
+      candleSeries.setMarkers(markers);
+    } else {
+      candleSeries.setMarkers([]);
+    }
 
     // Clear old price lines cleanly before recreating
     for (const pl of priceLinesRef.current) {
@@ -361,7 +521,7 @@ export function CandlestickSignalChart({
       chart.timeScale().fitContent();
       lastViewKeyRef.current = viewKey;
     }
-  }, [bars, symbolKey, timeframe, entryPrice, stopLoss, targetPrice, currency]);
+  }, [bars, symbolKey, timeframe, entryPrice, stopLoss, targetPrice, currency, showEma, showMarkers]);
 
   if (bars.length === 0) {
     return (
@@ -434,6 +594,59 @@ export function CandlestickSignalChart({
             LIVE
           </span>
         )}
+        {latestIndicators.rsi14 !== null && (
+          <span className="text-slate-300 border-l border-white/10 pl-2">
+            RSI{" "}
+            <span
+              className={
+                latestIndicators.rsi14 >= 50 ? "text-emerald-400 font-bold" : "text-red-400 font-bold"
+              }
+            >
+              {latestIndicators.rsi14.toFixed(1)}
+            </span>
+            {latestIndicators.rsiMa14 !== null && (
+              <span className="text-slate-400"> / MA {latestIndicators.rsiMa14.toFixed(1)}</span>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* Top-Right EMA & Signal Arrows Overlay Bar */}
+      <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5 rounded-md bg-[#131722]/85 px-2 py-1 text-[10px] font-mono backdrop-blur-sm border border-white/10">
+        {showEma && (
+          <div className="hidden sm:flex items-center gap-2 pr-1.5 border-r border-white/10">
+            <span className="text-amber-400">
+              E10 {latestIndicators.ema10 ? latestIndicators.ema10.toFixed(1) : "—"}
+            </span>
+            <span className="text-sky-400">
+              E20 {latestIndicators.ema20 ? latestIndicators.ema20.toFixed(1) : "—"}
+            </span>
+            <span className="text-purple-400">
+              E50 {latestIndicators.ema50 ? latestIndicators.ema50.toFixed(1) : "—"}
+            </span>
+            <span className="text-rose-400">
+              E200 {latestIndicators.ema200 ? latestIndicators.ema200.toFixed(1) : "—"}
+            </span>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowEma((v) => !v)}
+          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+            showEma ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          EMAs
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowMarkers((v) => !v)}
+          className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+            showMarkers ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          Signals
+        </button>
       </div>
 
       <div ref={containerRef} className="w-full h-full" />

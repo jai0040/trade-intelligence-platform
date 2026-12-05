@@ -24,7 +24,7 @@ class EntrySkillWrapper(BaseSkill):
         timeframe = str(payload.get("timeframe", "5m"))
         min_volume_x = Decimal(str(payload.get("min_volume_x", "0.80")))
 
-        lookback_days = 10 if timeframe == "1d" else 3
+        lookback_days = 45 if timeframe == "1d" else 5
         raw_bars = ctx.data_provider.get_bars(
             inst,
             timeframe,
@@ -55,18 +55,39 @@ class EntrySkillWrapper(BaseSkill):
 
         triggered_bar = None
         trigger_vol_x = Decimal("0")
-        for bar in bars[3:]:
-            vol_x = Decimal(str(round(bar.volume / max(1.0, or_avg_vol), 2)))
-            if signal_bias == SignalType.BUY.value and bar.close > effective_level and vol_x >= min_volume_x:
-                triggered_bar = bar
-                trigger_vol_x = vol_x
-                break
-            if signal_bias == SignalType.SELL.value and bar.close < effective_level and vol_x >= min_volume_x:
-                triggered_bar = bar
-                trigger_vol_x = vol_x
-                break
-
         latest_bar = bars[-1]
+
+        if setup_type.startswith("ema_trend"):
+            vol_win = bars[-21:-1] if len(bars) >= 21 else bars[:-1]
+            avg_vol = sum(b.volume for b in vol_win) / max(1, len(vol_win))
+            vol_x = Decimal(str(round(latest_bar.volume / max(1.0, avg_vol), 2)))
+            if (
+                setup_type == "ema_trend_momentum"
+                and signal_bias == SignalType.BUY.value
+                and latest_bar.close >= effective_level
+                and vol_x >= min_volume_x
+            ):
+                triggered_bar = latest_bar
+                trigger_vol_x = vol_x
+            elif (
+                setup_type == "ema_trend_momentum"
+                and signal_bias == SignalType.SELL.value
+                and latest_bar.close <= effective_level
+                and vol_x >= min_volume_x
+            ):
+                triggered_bar = latest_bar
+                trigger_vol_x = vol_x
+        else:
+            for bar in bars[3:]:
+                vol_x = Decimal(str(round(bar.volume / max(1.0, or_avg_vol), 2)))
+                if signal_bias == SignalType.BUY.value and bar.close > effective_level and vol_x >= min_volume_x:
+                    triggered_bar = bar
+                    trigger_vol_x = vol_x
+                    break
+                if signal_bias == SignalType.SELL.value and bar.close < effective_level and vol_x >= min_volume_x:
+                    triggered_bar = bar
+                    trigger_vol_x = vol_x
+                    break
         if triggered_bar is not None:
             entry_price = ctx.market_adapter.round_to_tick(triggered_bar.close, inst, "nearest")
             return SkillResult(

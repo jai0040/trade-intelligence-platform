@@ -327,6 +327,7 @@ class WorkflowEngine:
                 inst: Instrument = hit["instrument"]
                 serialized_hits.append({k: v for k, v in hit.items() if k != "instrument"})
 
+                hit_timeframe = str(hit.get("timeframe", "5m" if mode == "orb" else "1d"))
                 entry_res = self._run_skill_with_retries(
                     self._entry,
                     ctx,
@@ -335,7 +336,7 @@ class WorkflowEngine:
                         "level_price": hit["level_price"],
                         "signal_bias": hit["signal_bias"],
                         "setup_type": hit["setup_type"],
-                        "timeframe": "5m" if mode == "orb" else "1d",
+                        "timeframe": hit_timeframe,
                     },
                     skill_runs,
                     input_summary={"symbol": inst.canonical_code, "setup": hit["setup_type"]},
@@ -355,8 +356,17 @@ class WorkflowEngine:
                         "signal_type": sig_type,
                         "entry_price": entry_price,
                         "atr_14": hit["atr_14"],
-                        "target_rr": run_config.get("target_rr", "1.5"),
-                        "max_1day_target_pct": run_config.get("max_1day_target_pct", "0.018"),
+                        "timeframe": hit_timeframe,
+                        "target_rr": (
+                            run_config.get("swing_target_rr", "2.0")
+                            if hit_timeframe == "1d"
+                            else run_config.get("target_rr", "1.5")
+                        ),
+                        "max_1day_target_pct": (
+                            run_config.get("swing_max_target_pct", "0.060")
+                            if hit_timeframe == "1d"
+                            else run_config.get("max_1day_target_pct", "0.018")
+                        ),
                     },
                     skill_runs,
                     input_summary={"symbol": inst.canonical_code, "signal_type": sig_type},
@@ -464,8 +474,27 @@ class WorkflowEngine:
                         "atr_14": str(hit["atr_14"]),
                         "sma_20": str(hit["sma_20"]),
                         "rsi_14": str(hit["rsi_14"]),
+                        "rsi_ma_14": str(hit["rsi_ma_14"]) if hit.get("rsi_ma_14") is not None else "",
+                        "ema_10": str(hit["ema_10"]) if hit.get("ema_10") is not None else "",
+                        "ema_20": str(hit["ema_20"]) if hit.get("ema_20") is not None else "",
+                        "ema_50": str(hit["ema_50"]) if hit.get("ema_50") is not None else "",
+                        "ema_200": str(hit["ema_200"]) if hit.get("ema_200") is not None else "",
+                        "pct_from_ema200": (
+                            str(hit["pct_from_ema200"]) if hit.get("pct_from_ema200") is not None else ""
+                        ),
+                        "ema_alignment": str(hit.get("ema_alignment") or "NEUTRAL"),
+                        "ema_cross": str(hit.get("ema_cross") or "NONE"),
+                        "pct_from_52w_high": (
+                            str(hit["pct_from_52w_high"]) if hit.get("pct_from_52w_high") is not None else ""
+                        ),
                         "volume_ratio": str(hit["volume_ratio"]),
                         "entry_state": entry_state,
+                        "timeframe": hit_timeframe,
+                        "trigger_bar_end_utc": (
+                            entry_res.data["trigger_bar_end_utc"].isoformat()
+                            if entry_res.data.get("trigger_bar_end_utc") is not None
+                            else ""
+                        ),
                     },
                     "news_context": {
                         "count": len(inst_news),

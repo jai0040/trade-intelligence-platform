@@ -508,7 +508,7 @@ def fetch_instrument_bars(
     target, provider = _resolve_target_instrument(instrument_id, providers)
 
     lookback_days = (
-        150 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
+        365 if timeframe == "1d" else (30 if timeframe in {"30m", "1h"} else (10 if timeframe in {"10m", "15m"} else 7))
     )
     start_utc = now - timedelta(days=lookback_days)
     t0 = time.perf_counter()
@@ -798,7 +798,7 @@ def fetch_instrument_dossier(
     # Fallback to provider 1d bars if Yahoo daily closes unavailable
     if len(closes) < 15:
         try:
-            daily_bars = provider.get_bars(target, "1d", now - timedelta(days=150), now)
+            daily_bars = provider.get_bars(target, "1d", now - timedelta(days=365), now)
             closes = [float(b.close) for b in daily_bars if b.close > Decimal("0")]
             if daily_bars and day_high is None:
                 day_high = float(daily_bars[-1].high)
@@ -823,13 +823,57 @@ def fetch_instrument_dossier(
             return None
         return _quantize_2(((live_price - ref) / ref) * 100.0)
 
+    from signal_engine.indicators import compute_ema_series, compute_rsi_with_ma
+
     sma_20 = _quantize_2(sum(closes[-20:]) / 20.0) if len(closes) >= 20 else None
     sma_50 = _quantize_2(sum(closes[-50:]) / 50.0) if len(closes) >= 50 else None
     sma_200 = _quantize_2(sum(closes[-200:]) / 200.0) if len(closes) >= 200 else None
-    rsi_14 = _compute_rsi_14(closes)
+
+    ema_10_s = compute_ema_series(closes, 10)
+    ema_20_s = compute_ema_series(closes, 20)
+    ema_50_s = compute_ema_series(closes, 50)
+    ema_200_s = compute_ema_series(closes, 200)
+    ema_10 = _quantize_2(ema_10_s[-1]) if ema_10_s and ema_10_s[-1] is not None else None
+    ema_20 = _quantize_2(ema_20_s[-1]) if ema_20_s and ema_20_s[-1] is not None else None
+    ema_50 = _quantize_2(ema_50_s[-1]) if ema_50_s and ema_50_s[-1] is not None else None
+    ema_200 = _quantize_2(ema_200_s[-1]) if ema_200_s and ema_200_s[-1] is not None else None
+    pct_from_ema200 = (
+        _quantize_2(((live_price - float(ema_200)) / float(ema_200)) * 100.0)
+        if ema_200 is not None and float(ema_200) > 0 and live_price > 0
+        else None
+    )
+
+    rsi_pack = compute_rsi_with_ma(closes, rsi_period=14, ma_period=14)
+    rsi_14 = rsi_pack["rsi_14"] or _compute_rsi_14(closes)
+    rsi_ma_14 = rsi_pack["rsi_ma_14"]
+
+    ema_alignment = "NEUTRAL"
+    if ema_10 is not None and ema_20 is not None and ema_50 is not None and live_price > 0:
+        above_200 = ema_200 is None or (live_price > float(ema_200) and float(ema_50) > float(ema_200))
+        below_200 = ema_200 is None or (live_price < float(ema_200) and float(ema_50) < float(ema_200))
+        if live_price > float(ema_10) > float(ema_20) > float(ema_50) and above_200:
+            ema_alignment = "BULLISH_STACK" if ema_200 is not None else "BULLISH_SHORT_STACK"
+        elif float(ema_10) > float(ema_20) > float(ema_50) and (ema_200 is None or live_price > float(ema_200)):
+            ema_alignment = "BULLISH_TREND"
+        elif live_price < float(ema_10) < float(ema_20) < float(ema_50) and below_200:
+            ema_alignment = "BEARISH_STACK" if ema_200 is not None else "BEARISH_SHORT_STACK"
+        elif float(ema_10) < float(ema_20) < float(ema_50) and (ema_200 is None or live_price < float(ema_200)):
+            ema_alignment = "BEARISH_TREND"
 
     trend_label = "Neutral / Sideways"
-    if live_price > 0 and sma_20 is not None:
+    if live_price > 0 and ema_20 is not None:
+        e10 = float(ema_10) if ema_10 is not None else live_price
+        e20 = float(ema_20)
+        e50 = float(ema_50) if ema_50 is not None else e20
+        if e10 > e20 > e50 and (ema_200 is None or live_price > float(ema_200)):
+            trend_label = "Strong Bullish Uptrend (EMA Aligned)"
+        elif live_price > e20:
+            trend_label = "Short-Term Bullish (Above EMA-20)"
+        elif e10 < e20 < e50 and (ema_200 is None or live_price < float(ema_200)):
+            trend_label = "Bearish Downtrend (EMA Aligned)"
+        else:
+            trend_label = "Weak / Pulling Back"
+    elif live_price > 0 and sma_20 is not None:
         s20 = float(sma_20)
         s50 = float(sma_50) if sma_50 is not None else s20
         if live_price > s20 and s20 >= s50:
@@ -945,7 +989,14 @@ def fetch_instrument_dossier(
             "sma_20": sma_20,
             "sma_50": sma_50,
             "sma_200": sma_200,
+            "ema_10": ema_10,
+            "ema_20": ema_20,
+            "ema_50": ema_50,
+            "ema_200": ema_200,
+            "pct_from_ema200": pct_from_ema200,
+            "ema_alignment": ema_alignment,
             "rsi_14": rsi_14,
+            "rsi_ma_14": rsi_ma_14,
             "trend_label": trend_label,
         },
         "news": news_items,

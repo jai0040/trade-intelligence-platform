@@ -114,7 +114,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
     if (isInitial) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetchInstrumentBars(instId, timeframe, 180);
+      const res = await fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 220);
       if (!isCancelled()) {
         setBars(res.bars);
         setLiveQuote(res.live_quote ?? null);
@@ -530,37 +530,64 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
                   <div className="p-2.5 rounded-lg bg-muted/40">
-                    <div className="text-[11px] text-muted-foreground">RSI (14 Daily)</div>
-                    <div className="text-base font-bold mt-0.5">{perf?.rsi_14 ?? "—"}</div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/40">
-                    <div className="text-[11px] text-muted-foreground">SMA 20</div>
+                    <div className="text-[11px] text-muted-foreground">RSI (14) / MA</div>
                     <div className="text-base font-bold mt-0.5">
-                      {perf?.sma_20 ? formatCurrencyPrice(perf.sma_20, selected.currency) : "—"}
+                      {perf?.rsi_14 ?? "—"}{" "}
+                      {perf?.rsi_ma_14 && (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          / {perf.rsi_ma_14}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-muted/40">
-                    <div className="text-[11px] text-muted-foreground">SMA 50</div>
-                    <div className="text-base font-bold mt-0.5">
-                      {perf?.sma_50 ? formatCurrencyPrice(perf.sma_50, selected.currency) : "—"}
+                    <div className="text-[11px] text-muted-foreground">EMA Alignment</div>
+                    <div
+                      className={cn(
+                        "text-xs font-bold mt-1",
+                        perf?.ema_alignment?.startsWith("BULLISH")
+                          ? "text-emerald-400"
+                          : perf?.ema_alignment?.startsWith("BEARISH")
+                            ? "text-red-400"
+                            : "text-foreground"
+                      )}
+                    >
+                      {perf?.ema_alignment ?? "—"}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-muted/40">
-                    <div className="text-[11px] text-muted-foreground">SMA 200</div>
-                    <div className="text-base font-bold mt-0.5">
-                      {perf?.sma_200 ? formatCurrencyPrice(perf.sma_200, selected.currency) : "—"}
+                    <div className="text-[11px] text-amber-400/90">EMA 10 / EMA 20</div>
+                    <div className="text-xs font-bold mt-1">
+                      {perf?.ema_10 ? formatCurrencyPrice(perf.ema_10, selected.currency) : "—"} /{" "}
+                      {perf?.ema_20 ? formatCurrencyPrice(perf.ema_20, selected.currency) : "—"}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-muted/40">
+                    <div className="text-[11px] text-purple-400/90">EMA 50 / EMA 200</div>
+                    <div className="text-xs font-bold mt-1">
+                      {perf?.ema_50 ? formatCurrencyPrice(perf.ema_50, selected.currency) : "—"} /{" "}
+                      {perf?.ema_200 ? formatCurrencyPrice(perf.ema_200, selected.currency) : "—"}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-muted/40">
+                    <div className="text-[11px] text-muted-foreground">% From 200 EMA</div>
+                    <div
+                      className={cn(
+                        "text-sm font-bold mt-0.5",
+                        perf?.pct_from_ema200 && Number(perf.pct_from_ema200) >= 0
+                          ? "text-emerald-400"
+                          : "text-red-400"
+                      )}
+                    >
+                      {perf?.pct_from_ema200
+                        ? `${Number(perf.pct_from_ema200) >= 0 ? "+" : ""}${perf.pct_from_ema200}%`
+                        : "—"}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-muted/40">
                     <div className="text-[11px] text-muted-foreground">From 52W High</div>
                     <div className="text-sm font-bold text-red-400 mt-0.5">
                       {perf?.pct_from_52w_high ? `${perf.pct_from_52w_high}%` : "—"}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/40">
-                    <div className="text-[11px] text-muted-foreground">From 52W Low</div>
-                    <div className="text-sm font-bold text-emerald-400 mt-0.5">
-                      {perf?.pct_from_52w_low ? `+${perf.pct_from_52w_low}%` : "—"}
                     </div>
                   </div>
                 </div>

@@ -25,6 +25,8 @@ export function ScannerAndSignalsView({
 }: ScannerAndSignalsViewProps) {
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState<"ALL" | "BUY" | "SELL" | "WATCH">("ALL");
+  const [strategyFilter, setStrategyFilter] = useState<string>("ALL");
+  const [emaScreenerOnly, setEmaScreenerOnly] = useState(false);
   const [sortBy, setSortBy] = useState<"confidence" | "rr" | "symbol">("confidence");
   const [page, setPage] = useState(1);
   const pageSize = 10;
@@ -34,6 +36,9 @@ export function ScannerAndSignalsView({
     const list = signals.filter((s) => {
       if (marketScope !== "ALL" && s.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && s.signal_type !== sideFilter) return false;
+      if (strategyFilter !== "ALL" && !s.strategy.toLowerCase().includes(strategyFilter.toLowerCase())) {
+        return false;
+      }
       if (q && !s.symbol.toUpperCase().includes(q) && !s.company_name.toUpperCase().includes(q)) {
         return false;
       }
@@ -44,19 +49,29 @@ export function ScannerAndSignalsView({
       if (sortBy === "symbol") return a.symbol.localeCompare(b.symbol);
       return b.confidence_score - a.confidence_score;
     });
-  }, [signals, marketScope, sideFilter, search, sortBy]);
+  }, [signals, marketScope, sideFilter, strategyFilter, search, sortBy]);
 
   const filteredHits = useMemo(() => {
     const q = search.trim().toUpperCase();
     return scannerHits.filter((h) => {
       if (marketScope !== "ALL" && h.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && h.signal_bias !== sideFilter) return false;
+      if (strategyFilter !== "ALL" && !h.setup_type.toLowerCase().includes(strategyFilter.toLowerCase())) {
+        return false;
+      }
+      if (emaScreenerOnly) {
+        const align = (h.ema_alignment ?? "").toUpperCase();
+        const isBull = align.startsWith("BULLISH") || h.setup_type.startsWith("ema_trend");
+        const volOk = Number(h.volume_ratio || 0) >= 1.0;
+        const rsiOk = Number(h.rsi_14 || 0) > 50;
+        if (!(isBull && volOk && rsiOk)) return false;
+      }
       if (q && !h.symbol.toUpperCase().includes(q) && !h.company_name.toUpperCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [scannerHits, marketScope, sideFilter, search]);
+  }, [scannerHits, marketScope, sideFilter, strategyFilter, emaScreenerOnly, search]);
 
   const totalItems = mode === "scanner" ? filteredHits.length : filteredSignals.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -109,6 +124,40 @@ export function ScannerAndSignalsView({
             ))}
           </div>
 
+          <select
+            value={strategyFilter}
+            onChange={(e) => {
+              setStrategyFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
+          >
+            <option value="ALL">Strategy: All Setups</option>
+            <option value="ema_trend">EMA Trend &amp; Momentum</option>
+            <option value="orb_15m">ORB 15m Breakout</option>
+            <option value="20d_breakout">20D Breakout</option>
+            <option value="reclaim_20sma">Reclaim 20 SMA</option>
+            <option value="bull_flag">Bull Flag</option>
+          </select>
+
+          {mode === "scanner" && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmaScreenerOnly((v) => !v);
+                setPage(1);
+              }}
+              className={cn(
+                "px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors",
+                emaScreenerOnly
+                  ? "border-accent bg-accent/15 text-accent font-semibold"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
+              )}
+            >
+              EMA Bullish Screener
+            </button>
+          )}
+
           {mode === "opportunities" && (
             <select
               value={sortBy}
@@ -130,14 +179,16 @@ export function ScannerAndSignalsView({
               <thead className="bg-muted/40 text-muted-foreground font-mono text-[11px]">
                 <tr>
                   <th className="px-4 py-2.5">Symbol</th>
-                  <th className="px-4 py-2.5">Market</th>
+                  <th className="px-4 py-2.5">TF</th>
                   <th className="px-4 py-2.5">Bias</th>
-                  <th className="px-4 py-2.5">Rule Matched</th>
+                  <th className="px-4 py-2.5">Rule / EMA Align</th>
                   <th className="px-4 py-2.5 text-right">Last Price</th>
-                  <th className="px-4 py-2.5 text-right">Key Level</th>
+                  <th className="px-4 py-2.5 text-right">EMA 10 / 20</th>
+                  <th className="px-4 py-2.5 text-right">EMA 50 / 200</th>
+                  <th className="px-4 py-2.5 text-right">% 200 EMA</th>
+                  <th className="px-4 py-2.5 text-right">RSI / MA</th>
                   <th className="px-4 py-2.5 text-right">Vol Ratio</th>
-                  <th className="px-4 py-2.5 text-right">RSI(14)</th>
-                  <th className="px-4 py-2.5">Provider</th>
+                  <th className="px-4 py-2.5 text-right">52W High</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border font-mono tabular-nums">
@@ -151,7 +202,9 @@ export function ScannerAndSignalsView({
                           {hit.company_name}
                         </div>
                       </td>
-                      <td className="px-4 py-3">{hit.market_code}</td>
+                      <td className="px-4 py-3 uppercase text-sky-400">
+                        {hit.timeframe || (hit.mode === "orb" ? "5m" : "1d")}
+                      </td>
                       <td className="px-4 py-3">
                         <span
                           className={cn(
@@ -166,16 +219,61 @@ export function ScannerAndSignalsView({
                           {hit.signal_bias}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground">{hit.setup_type}</td>
+                      <td className="px-4 py-3">
+                        <div className="text-foreground">{hit.setup_type}</div>
+                        {hit.ema_alignment && (
+                          <div
+                            className={cn(
+                              "text-[10px]",
+                              hit.ema_alignment.startsWith("BULLISH")
+                                ? "text-emerald-400"
+                                : hit.ema_alignment.startsWith("BEARISH")
+                                  ? "text-red-400"
+                                  : "text-muted-foreground"
+                            )}
+                          >
+                            {hit.ema_alignment}
+                            {hit.ema_cross && hit.ema_cross !== "NONE" ? ` • ${hit.ema_cross}` : ""}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         {formatCurrencyPrice(hit.last_price, hit.currency)}
                       </td>
-                      <td className="px-4 py-3 text-right text-sky-400">
-                        {formatCurrencyPrice(hit.level_price, hit.currency)}
+                      <td className="px-4 py-3 text-right text-[11px]">
+                        <div>{hit.ema_10 ? formatCurrencyPrice(hit.ema_10, hit.currency) : "—"}</div>
+                        <div className="text-sky-400">
+                          {hit.ema_20 ? formatCurrencyPrice(hit.ema_20, hit.currency) : "—"}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right text-[11px]">
+                        <div>{hit.ema_50 ? formatCurrencyPrice(hit.ema_50, hit.currency) : "—"}</div>
+                        <div className="text-rose-400">
+                          {hit.ema_200 ? formatCurrencyPrice(hit.ema_200, hit.currency) : "—"}
+                        </div>
+                      </td>
+                      <td
+                        className={cn(
+                          "px-4 py-3 text-right",
+                          hit.pct_from_ema200 && Number(hit.pct_from_ema200) >= 0
+                            ? "text-emerald-400"
+                            : "text-red-400"
+                        )}
+                      >
+                        {hit.pct_from_ema200
+                          ? `${Number(hit.pct_from_ema200) >= 0 ? "+" : ""}${hit.pct_from_ema200}%`
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span>{hit.rsi_14}</span>
+                        {hit.rsi_ma_14 && (
+                          <span className="text-muted-foreground text-[10px]"> / {hit.rsi_ma_14}</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">{hit.volume_ratio}x</td>
-                      <td className="px-4 py-3 text-right">{hit.rsi_14}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{hit.source_provider}</td>
+                      <td className="px-4 py-3 text-right text-muted-foreground">
+                        {hit.pct_from_52w_high ? `${hit.pct_from_52w_high}%` : "—"}
+                      </td>
                     </tr>
                   ))}
               </tbody>
