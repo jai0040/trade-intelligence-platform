@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownRight,
@@ -220,6 +220,44 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
   const [error, setError] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<OrderBlockItem | null>(null);
+  const [activeScrollZone, setActiveScrollZone] = useState<"BULL" | "BEAR">("BULL");
+  const bullBandRef = useRef<HTMLDivElement | null>(null);
+  const bearBandRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (biasFilter === "BULL") {
+      setActiveScrollZone("BULL");
+      return;
+    }
+    if (biasFilter === "BEAR") {
+      setActiveScrollZone("BEAR");
+      return;
+    }
+    let rafId = 0;
+    const updateScrollZone = () => {
+      rafId = 0;
+      const bearEl = bearBandRef.current;
+      if (!bearEl) {
+        setActiveScrollZone("BULL");
+        return;
+      }
+      const bearRect = bearEl.getBoundingClientRect();
+      // Switch focus to BEAR when Sell section enters the upper-middle viewport
+      const viewportMid = window.innerHeight * 0.48;
+      setActiveScrollZone(bearRect.top <= viewportMid ? "BEAR" : "BULL");
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateScrollZone);
+    };
+    updateScrollZone();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [biasFilter, data, selectedSector, search]);
 
   const loadBoard = useCallback(
     async (isInitial: boolean) => {
@@ -417,26 +455,67 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
       ) : (
         /* 3-Stage OrderBlock Workspace */
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-          {/* LEFT STAGE (3 cols): Live Mirror Buyer/Seller Flow Map + Sector Breakdown */}
-          <div className="xl:col-span-3 space-y-4">
+          {/* LEFT STAGE (3 cols, Sticky Scroll-Tracked): Live Mirror Buyer/Seller Flow Map + Sector Breakdown */}
+          <div className="xl:col-span-3 xl:sticky xl:top-20 xl:max-h-[calc(100vh-5.5rem)] xl:overflow-y-auto space-y-4">
             <section className="rounded-xl border border-border bg-card p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <h2 className="font-semibold flex items-center gap-1.5">
                   <Activity className="h-3.5 w-3.5 text-accent" />
                   Market Divergence Flow
                 </h2>
-                <span className="text-[10px] font-mono text-muted-foreground">
-                  {activeHoverItem ? activeHoverItem.symbol : "Hover stock"}
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors",
+                    activeHoverItem
+                      ? "bg-accent/15 text-accent"
+                      : activeScrollZone === "BEAR"
+                        ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                  )}
+                >
+                  {activeHoverItem
+                    ? activeHoverItem.symbol
+                    : activeScrollZone === "BEAR"
+                      ? "SELL FOCUS"
+                      : "BUY FOCUS"}
                 </span>
               </div>
 
               <svg viewBox="0 0 320 340" className="w-full h-auto rounded-lg border border-border bg-muted/20">
+                {/* Active half subtle highlight synced with scroll position */}
+                <rect
+                  x="0"
+                  y={activeScrollZone === "BULL" ? 0 : 170}
+                  width="320"
+                  height="170"
+                  fill={activeScrollZone === "BULL" ? "rgba(16,185,129,0.06)" : "rgba(239,68,68,0.06)"}
+                />
                 {/* Mirror Center Zero Line */}
                 <line x1="12" y1="170" x2="308" y2="170" stroke="currentColor" strokeOpacity="0.2" strokeDasharray="4 4" />
-                <text x="16" y="20" fontSize="11" fontFamily="monospace" fontWeight="bold" fill="#10b981">
+                <text
+                  x="16"
+                  y="20"
+                  fontSize="11"
+                  fontFamily="monospace"
+                  fontWeight="bold"
+                  fill="#10b981"
+                  className="cursor-pointer"
+                  opacity={activeScrollZone === "BULL" ? 1 : 0.55}
+                  onClick={() => bullBandRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
                   ▲ BULLISH BUYERS ({bullItems.length})
                 </text>
-                <text x="16" y="330" fontSize="11" fontFamily="monospace" fontWeight="bold" fill="#ef4444">
+                <text
+                  x="16"
+                  y="330"
+                  fontSize="11"
+                  fontFamily="monospace"
+                  fontWeight="bold"
+                  fill="#ef4444"
+                  className="cursor-pointer"
+                  opacity={activeScrollZone === "BEAR" ? 1 : 0.55}
+                  onClick={() => bearBandRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
                   ▼ BEARISH SELLERS ({bearItems.length})
                 </text>
 
@@ -444,6 +523,8 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                   const series = item.flow_series.length >= 2 ? item.flow_series : [0, 0];
                   const isBull = item.bias === "BULL";
                   const isHovered = hoveredId === item.instrument_id;
+                  const zoneMatch = (isBull && activeScrollZone === "BULL") || (!isBull && activeScrollZone === "BEAR");
+                  const baseOpacity = zoneMatch ? 0.68 : 0.22;
                   const targetBandY = isBull
                     ? 36 + ((idx % Math.max(1, bullItems.length)) / Math.max(1, bullItems.length)) * 115
                     : 188 + ((idx % Math.max(1, bearItems.length)) / Math.max(1, bearItems.length)) * 115;
@@ -469,15 +550,15 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                         d={pts.join(" ")}
                         fill="none"
                         stroke={isBull ? "#10b981" : "#ef4444"}
-                        strokeOpacity={hoveredId ? (isHovered ? 1 : 0.16) : 0.45}
-                        strokeWidth={isHovered ? 2.6 : 1.2}
+                        strokeOpacity={hoveredId ? (isHovered ? 1 : 0.14) : baseOpacity}
+                        strokeWidth={isHovered ? 2.6 : zoneMatch ? 1.4 : 1.0}
                       />
                       <circle
                         cx={304}
                         cy={Math.max(28, Math.min(314, targetBandY))}
-                        r={isHovered ? 4 : 2.2}
+                        r={isHovered ? 4 : zoneMatch ? 2.6 : 1.8}
                         fill={isBull ? "#10b981" : "#ef4444"}
-                        opacity={hoveredId ? (isHovered ? 1 : 0.25) : 0.8}
+                        opacity={hoveredId ? (isHovered ? 1 : 0.2) : zoneMatch ? 0.9 : 0.35}
                       />
                     </g>
                   );
@@ -524,7 +605,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
           <div className="xl:col-span-9 space-y-4">
             {/* BAND 1: BULLISH / BUY SIDE */}
             {(biasFilter === "ALL" || biasFilter === "BULL") && (
-              <div className="rounded-xl border border-emerald-500/35 bg-card p-3.5 space-y-3">
+              <div ref={bullBandRef} className="rounded-xl border border-emerald-500/35 bg-card p-3.5 space-y-3 scroll-mt-20">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
                     <TrendingUp className="h-4 w-4" />
@@ -668,7 +749,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
             {/* BAND 2: BEARISH / SELL SIDE */}
             {(biasFilter === "ALL" || biasFilter === "BEAR") && (
-              <div className="rounded-xl border border-red-500/35 bg-card p-3.5 space-y-3">
+              <div ref={bearBandRef} className="rounded-xl border border-red-500/35 bg-card p-3.5 space-y-3 scroll-mt-20">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-red-600 dark:text-red-400 flex items-center gap-1.5">
                     <TrendingDown className="h-4 w-4" />
