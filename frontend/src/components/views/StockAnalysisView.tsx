@@ -91,7 +91,12 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
       const list = await searchInstruments(trimmed, effectiveScope);
       setResults(list);
       if (list.length > 0) {
-        setSelected(list[0]);
+        const nextInst = list[0];
+        setSelected((prev) =>
+          prev && prev.instrument_id === nextInst.instrument_id
+            ? { ...prev, company_name: nextInst.company_name, sector: nextInst.sector, lot_size: nextInst.lot_size }
+            : nextInst
+        );
       } else {
         setSearchMessage(`No matching NSE/BSE shares found for "${trimmed}".`);
       }
@@ -104,8 +109,30 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
   };
 
   useEffect(() => {
-    const startSym = initialSymbol || (effectiveScope === "US" ? "TSLA" : "RELIANCE");
+    const startSym = (initialSymbol || (effectiveScope === "US" ? "TSLA" : "RELIANCE")).trim().toUpperCase();
     setQuery(startSym);
+    setBars([]);
+    setDossier(null);
+    setLiveQuote(null);
+
+    if (effectiveScope === "IN" && /^[A-Z0-9&-]{2,16}$/.test(startSym)) {
+      const normalizedSym = startSym === "TATAMOTORS" ? "TMPV" : startSym;
+      const optimisticId = `in_${normalizedSym.toLowerCase()}`;
+      setSelected({
+        instrument_id: optimisticId,
+        market_code: "IN",
+        exchange_code: "NSE",
+        symbol: normalizedSym,
+        canonical_code: `NSE:${normalizedSym}`,
+        company_name: normalizedSym,
+        asset_type: "EQUITY",
+        currency: "INR",
+        tick_size: "0.05",
+        lot_size: 1,
+        sector: null,
+      });
+    }
+
     void runSearch(startSym);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveScope, initialSymbol]);
@@ -161,7 +188,7 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, timeframe]);
+  }, [selected?.instrument_id, timeframe]);
 
   const activeQuote = liveQuote ?? dossier?.live_quote ?? null;
   const liveChange = activeQuote ? Number(activeQuote.change) : 0;

@@ -243,7 +243,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
     void loadBoard(true);
     const timer = setInterval(() => {
       void loadBoard(false);
-    }, 10000);
+    }, 20000);
     return () => clearInterval(timer);
   }, [loadBoard]);
 
@@ -280,7 +280,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
             <div className="flex items-center gap-2 flex-wrap">
               <Layers className="h-5 w-5 text-accent" />
               <h1 className="text-lg font-bold tracking-tight">
-                Order Block &amp; Buyer / Seller Flow Board
+                Order Flow &amp; Zones
               </h1>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-400">
                 <ShieldCheck className="h-3 w-3" />

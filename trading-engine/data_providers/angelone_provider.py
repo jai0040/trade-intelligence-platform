@@ -117,6 +117,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self._full_quote_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._nfo_quote_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._bars_cache: dict[tuple[str, str], tuple[float, datetime, list[OHLCVBar]]] = {}
+        self._bars_key_locks: dict[tuple[str, str], threading.Lock] = {}
         self._catalog_by_symbol: dict[str, dict[str, Any]] = {}
         self._nfo_fut_by_symbol: dict[str, dict[str, Any]] = {}
         self._catalog_loaded_at: float = 0.0
@@ -500,6 +501,10 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         if not needle:
             return matches[:limit]
 
+        # Fast-path: if curated liquid universe already has an exact symbol match, return immediately
+        if len(matches) == 1 and matches[0].symbol.upper() == needle:
+            return matches
+
         self._ensure_catalog_loaded()
 
         # Support legacy "TATAMOTORS" query cleanly -> prioritize TMPV & TMCV
@@ -511,24 +516,26 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                             matches.insert(0, inst)
                             seen_ids.add(inst.instrument_id)
 
-        # 2. Enrich & resolve company-name searches via Yahoo Finance (e.g. 'Tata Steel' -> 'TATASTEEL')
-        for base_sym, cname in self._lookup_yahoo_company_names(query):
-            inst_id = f"in_{base_sym.lower()}"
-            if inst_id in seen_ids:
-                continue
-            entry = self._catalog_by_symbol.get(base_sym)
-            if entry:
-                matches.append(
-                    self._build_nse_instrument(
-                        base_sym,
-                        token=entry["tok"],
-                        angel_symbol=entry["tsym"],
-                        company_name=cname,
-                        tick=Decimal(str(entry.get("tick") or "0.05")),
-                        lot_size=int(entry.get("lot") or 1),
+        # 2. Only hit external Yahoo company-name lookup when query has no exact local symbol match
+        exact_local_match = any(m.symbol.upper() == needle for m in matches) or (needle in self._catalog_by_symbol)
+        if not exact_local_match and len(needle) >= 3:
+            for base_sym, cname in self._lookup_yahoo_company_names(query):
+                inst_id = f"in_{base_sym.lower()}"
+                if inst_id in seen_ids:
+                    continue
+                entry = self._catalog_by_symbol.get(base_sym)
+                if entry:
+                    matches.append(
+                        self._build_nse_instrument(
+                            base_sym,
+                            token=entry["tok"],
+                            angel_symbol=entry["tsym"],
+                            company_name=cname,
+                            tick=Decimal(str(entry.get("tick") or "0.05")),
+                            lot_size=int(entry.get("lot") or 1),
+                        )
                     )
-                )
-                seen_ids.add(inst_id)
+                    seen_ids.add(inst_id)
 
         # 3. Direct symbol prefix + substring matches across all 2,800+ AngelOne NSE equities
         prefix_hits: list[dict[str, Any]] = []
@@ -873,7 +880,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         )
         fetch_start_utc = min(start_utc, end_utc - timedelta(days=default_lookback_days))
         cache_key = (instrument.instrument_id, timeframe)
-        cache_ttl = 180.0 if timeframe == "1d" else 5.0
+        cache_ttl = 300.0 if timeframe == "1d" else (10.0 if timeframe == "1m" else 30.0)
 
         with self._bars_lock:
             cached_entry = self._bars_cache.get(cache_key)
@@ -887,6 +894,24 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     for b in cached_entry[2]
                     if b.bar_start_utc >= start_utc and b.bar_start_utc <= end_utc
                 ]
+            key_lock = self._bars_key_locks.get(cache_key)
+            if key_lock is None:
+                key_lock = threading.Lock()
+                self._bars_key_locks[cache_key] = key_lock
+
+        with key_lock:
+            with self._bars_lock:
+                cached_entry = self._bars_cache.get(cache_key)
+                if (
+                    cached_entry is not None
+                    and (time.time() - cached_entry[0]) < cache_ttl
+                    and cached_entry[1] <= start_utc
+                ):
+                    return [
+                        b
+                        for b in cached_entry[2]
+                        if b.bar_start_utc >= start_utc and b.bar_start_utc <= end_utc
+                    ]
 
             from_ist = fetch_start_utc.astimezone(ist_tz).strftime("%Y-%m-%d %H:%M")
             to_ist = end_utc.astimezone(ist_tz).strftime("%Y-%m-%d %H:%M")
@@ -1013,9 +1038,15 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                         break
 
             if not bars:
-                bars = self._generate_fallback_bars(instrument, timeframe, fetch_start_utc, end_utc)
+                with self._bars_lock:
+                    stale_entry = self._bars_cache.get(cache_key)
+                if stale_entry is not None and stale_entry[2]:
+                    bars = stale_entry[2]
+                else:
+                    bars = self._generate_fallback_bars(instrument, timeframe, fetch_start_utc, end_utc)
             else:
-                self._bars_cache[cache_key] = (time.time(), fetch_start_utc, bars)
+                with self._bars_lock:
+                    self._bars_cache[cache_key] = (time.time(), fetch_start_utc, bars)
 
             return [
                 b

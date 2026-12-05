@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -643,6 +644,7 @@ def fetch_instrument_bars(
 _DOSSIER_LOCK = threading.Lock()
 _YF_CHART_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _RSS_NEWS_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_DOSSIER_RESULT_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 
 
 def _quantize_2(val: float | Decimal | None) -> Decimal | None:
@@ -683,7 +685,7 @@ def _fetch_yahoo_1y_chart(symbol: str, exchange_code: ExchangeCode) -> dict[str,
     now_ts = time.time()
     with _DOSSIER_LOCK:
         cached = _YF_CHART_CACHE.get(yf_sym)
-        if cached and (now_ts - cached[0]) < 60.0:
+        if cached and (now_ts - cached[0]) < 300.0:
             return cached[1]
 
     try:
@@ -692,7 +694,7 @@ def _fetch_yahoo_1y_chart(symbol: str, exchange_code: ExchangeCode) -> dict[str,
             url,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
         )
-        with urllib.request.urlopen(req, timeout=7) as resp:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         result_list = (payload.get("chart") or {}).get("result") or []
         if not result_list:
@@ -711,7 +713,7 @@ def _fetch_stock_news_rss(company_or_symbol: str, market_code: MarketCode) -> li
     now_ts = time.time()
     with _DOSSIER_LOCK:
         cached = _RSS_NEWS_CACHE.get(clean_q)
-        if cached and (now_ts - cached[0]) < 120.0:
+        if cached and (now_ts - cached[0]) < 300.0:
             return cached[1]
 
     items_out: list[dict[str, str]] = []
@@ -719,7 +721,7 @@ def _fetch_stock_news_rss(company_or_symbol: str, market_code: MarketCode) -> li
         geo = "hl=en-IN&gl=IN&ceid=IN:en" if market_code == MarketCode.IN else "hl=en-US&gl=US&ceid=US:en"
         url = f"https://news.google.com/rss/search?q={urllib.parse.quote(clean_q)}&{geo}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=7) as resp:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
             xml_bytes = resp.read()
         root = ET.fromstring(xml_bytes)
         for item in root.findall(".//item")[:8]:
@@ -757,14 +759,28 @@ def fetch_instrument_dossier(
     now = now_utc or datetime.now(timezone.utc)
     target, provider = _resolve_target_instrument(instrument_id, providers)
 
-    q = None
-    try:
-        quotes = provider.get_quotes([target], as_of_utc=now)
-        q = quotes.get(target.instrument_id)
-    except ProviderUnavailableError:
-        q = None
+    dossier_key = (provider.provider_code, target.instrument_id)
+    now_ts = time.time()
+    with _DOSSIER_LOCK:
+        cached_dossier = _DOSSIER_RESULT_CACHE.get(dossier_key)
+        if cached_dossier and (now_ts - cached_dossier[0]) < 25.0:
+            return cached_dossier[1]
 
-    yf_data = _fetch_yahoo_1y_chart(target.symbol, target.exchange_code)
+    initial_news_q = target.company_name if "(NSE Equity)" not in target.company_name else target.symbol
+
+    def _get_quote_safe() -> Any:
+        try:
+            return provider.get_quotes([target], as_of_utc=now).get(target.instrument_id)
+        except ProviderUnavailableError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        q_fut = pool.submit(_get_quote_safe)
+        yf_fut = pool.submit(_fetch_yahoo_1y_chart, target.symbol, target.exchange_code)
+        news_fut = pool.submit(_fetch_stock_news_rss, initial_news_q, target.market_code)
+        q = q_fut.result()
+        yf_data = yf_fut.result()
+        news_items = news_fut.result()
     data_sources: list[str] = [provider.provider_code]
     closes: list[float] = []
     high_52w: float | None = None
@@ -896,8 +912,6 @@ def fetch_instrument_dossier(
         else None
     )
 
-    news_query = company_name if "(NSE Equity)" not in company_name else target.symbol
-    news_items = _fetch_stock_news_rss(news_query, target.market_code)
     if news_items:
         data_sources.append("google_news_rss")
 
@@ -956,7 +970,7 @@ def fetch_instrument_dossier(
         f"(Lot size: {target.lot_size}, Tick: ₹{target.tick_size}). Trend: {trend_label}."
     )
 
-    return {
+    result_doc = {
         "instrument": {
             "instrument_id": target.instrument_id,
             "market_code": target.market_code.value,
@@ -1003,9 +1017,13 @@ def fetch_instrument_dossier(
         "active_signal_count": len(matching_signals),
         "latest_signal_summary": latest_sig_summary,
     }
+    with _DOSSIER_LOCK:
+        _DOSSIER_RESULT_CACHE[dossier_key] = (time.time(), result_doc)
+    return result_doc
 
 
 _ORDER_BLOCK_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_ORDER_BLOCK_BARS_CACHE: dict[tuple[str, str, str], tuple[float, list[Any]]] = {}
 _ORDER_BLOCK_LOCK = threading.Lock()
 
 
@@ -1027,7 +1045,7 @@ def fetch_market_order_blocks(
 
     with _ORDER_BLOCK_LOCK:
         cached = _ORDER_BLOCK_CACHE.get(cache_key)
-        if cached and (now_ts - cached[0]) < 15.0:
+        if cached and (now_ts - cached[0]) < 20.0:
             return cached[1]
 
     provider = providers.get(market_code)
@@ -1074,11 +1092,20 @@ def fetch_market_order_blocks(
         q = quotes.get(inst.instrument_id)
         if q is None:
             continue
-        try:
-            bars = provider.get_bars(inst, timeframe, start_utc, now)
-        except ProviderUnavailableError:
-            continue
-        ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+        bars_cache_key = (provider.provider_code, inst.instrument_id, timeframe)
+        with _ORDER_BLOCK_LOCK:
+            cached_bars = _ORDER_BLOCK_BARS_CACHE.get(bars_cache_key)
+        if cached_bars and (now_ts - cached_bars[0]) < 180.0 and cached_bars[1]:
+            ordered = cached_bars[1]
+        else:
+            try:
+                bars = provider.get_bars(inst, timeframe, start_utc, now)
+            except ProviderUnavailableError:
+                continue
+            ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+            if ordered:
+                with _ORDER_BLOCK_LOCK:
+                    _ORDER_BLOCK_BARS_CACHE[bars_cache_key] = (now_ts, ordered)
         row = evaluate_instrument_order_flow(
             inst=inst,
             quote=q,
