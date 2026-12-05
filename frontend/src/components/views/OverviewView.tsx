@@ -130,7 +130,7 @@ export function OverviewView({
             {scopedStatuses.map((ms) => (
               <div
                 key={ms.exchange_code}
-                className="rounded-lg border border-border bg-background/60 p-3 space-y-1.5"
+                className="rounded-lg border border-border bg-card/45 backdrop-blur-sm p-3 space-y-1.5"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-semibold">
@@ -181,7 +181,7 @@ export function OverviewView({
                 return (
                   <div
                     key={idx.canonical_code}
-                    className="rounded-lg border border-border bg-background/60 p-3 space-y-1 font-mono tabular-nums"
+                    className="rounded-lg border border-border bg-card/45 backdrop-blur-sm p-3 space-y-1 font-mono tabular-nums"
                   >
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-foreground">{idx.symbol}</span>

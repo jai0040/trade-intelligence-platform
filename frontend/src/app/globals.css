@@ -227,18 +227,19 @@
   box-shadow: 0 0 26px -10px rgba(212, 175, 55, 0.26);
 }
 
-/* Frosted glass translucent surface so MoneyWell living canvas & spotlight shine through */
+/* Frosted transparent glass matching MoneyWell demo so living canvas & orbs shine through */
 .dark .bg-card {
-  background-color: hsl(var(--card) / 0.78);
-  backdrop-filter: blur(12px);
-}
-
-:root:not(.dark) .bg-card {
-  background-color: hsl(var(--card) / 0.88);
+  background-color: hsl(var(--card) / 0.34);
   backdrop-filter: blur(10px);
 }
 
+:root:not(.dark) .bg-card {
+  background-color: hsl(var(--card) / 0.72);
+  backdrop-filter: blur(10px);
+}
+
+.dark .fixed.z-50 .bg-card,
 .dark .mw-modal-enter.bg-card {
-  background-color: hsl(var(--card) / 0.96);
+  background-color: hsl(var(--card) / 0.94);
   backdrop-filter: blur(18px);
 }

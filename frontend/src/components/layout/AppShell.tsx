@@ -204,7 +204,7 @@ export function AppShell({
 
       <div className="flex flex-1 min-h-0 relative z-10">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/80 backdrop-blur-md relative z-10">
+        <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/40 backdrop-blur-md relative z-10">
         <div className="h-16 px-4 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -355,7 +355,7 @@ export function AppShell({
         )}
 
         {/* Top Bar */}
-        <header className="h-14 border-b border-border bg-card/75 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-14 border-b border-border bg-card/45 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
               type="button"

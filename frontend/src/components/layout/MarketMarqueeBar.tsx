@@ -51,7 +51,7 @@ export function MarketMarqueeBar({
   const doubled = [...feed, ...feed];
 
   return (
-    <div className="mw-marquee-wrap overflow-hidden border-b border-border bg-card/85 backdrop-blur-md py-1.5 text-[11px] font-mono">
+    <div className="mw-marquee-wrap overflow-hidden border-b border-border bg-card/55 backdrop-blur-md py-1.5 text-[11px] font-mono">
       <div className="mw-marquee-track items-center gap-6 px-4">
         {doubled.map((item, i) => (
           <button

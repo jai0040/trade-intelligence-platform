@@ -693,7 +693,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                           onMouseEnter={() => setHoveredId(item.instrument_id)}
                           onMouseLeave={() => setHoveredId(null)}
                           onClick={() => setSelectedItem(item)}
-                          className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/75 backdrop-blur-sm"
+                          className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/50 backdrop-blur-sm"
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -835,7 +835,7 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                           onMouseEnter={() => setHoveredId(item.instrument_id)}
                           onMouseLeave={() => setHoveredId(null)}
                           onClick={() => setSelectedItem(item)}
-                          className="rounded-xl border border-red-500/35 hover:border-red-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/75 backdrop-blur-sm"
+                          className="rounded-xl border border-red-500/35 hover:border-red-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/50 backdrop-blur-sm"
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
