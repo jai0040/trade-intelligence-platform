@@ -46,7 +46,7 @@ services:
       CELERY_RESULT_BACKEND: redis://valkey:6379/2
       TRADING_MODE: SIGNALS_ONLY
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,10 +105,10 @@ services:
       dockerfile: docker/frontend.Dockerfile
     restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
-      NEXT_PUBLIC_WS_URL: ws://localhost:8000/ws/v1/stream
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-auto}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-auto}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "3000:3000"
     depends_on:
       - backend
     networks:

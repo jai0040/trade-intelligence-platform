@@ -74,7 +74,7 @@ const SuperAdminView = dynamic(
   }
 );
 import {
-  API_BASE_URL,
+  getApiBaseUrl,
   fetchCongressDisclosures,
   fetchCurrentUser,
   fetchMarketIndices,
@@ -199,7 +199,7 @@ export default function TradingIntelligenceDashboardPage() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/v1/health`, { credentials: "include" })
+    fetch(`${getApiBaseUrl()}/api/v1/health`, { credentials: "include" })
       .then((r) => r.json())
       .then((data) => {
         if (data?.kill_switch?.enabled) setKillSwitchEnabled(true);

@@ -3,8 +3,29 @@
  * Zero session tokens are ever stored in localStorage or sessionStorage.
  */
 
+const CONFIGURED_API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    if (
+      !CONFIGURED_API_BASE ||
+      CONFIGURED_API_BASE === "auto" ||
+      (CONFIGURED_API_BASE === "http://localhost:8000" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1")
+    ) {
+      return `${window.location.protocol}//${window.location.hostname}:8000`;
+    }
+  }
+  return CONFIGURED_API_BASE && CONFIGURED_API_BASE !== "auto"
+    ? CONFIGURED_API_BASE
+    : "http://localhost:8000";
+}
+
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+  CONFIGURED_API_BASE && CONFIGURED_API_BASE !== "auto"
+    ? CONFIGURED_API_BASE
+    : "http://localhost:8000";
 
 export interface ApiErrorPayload {
   code: string;
@@ -362,7 +383,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
     ...options,
     method,
     headers,

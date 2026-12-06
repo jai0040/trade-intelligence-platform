@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { getApiBaseUrl } from "@/lib/api";
 
 export type StreamConnectionState = "connected" | "connecting" | "offline";
 
@@ -22,7 +22,22 @@ const CLOSE_SESSION_SUPERSEDED = 4401;
 const CLOSE_SUBSCRIPTION_EXPIRED = 4403;
 
 function buildWsUrl(): string {
-  const base = API_BASE_URL.replace(/^http/, "ws").replace(/\/+$/, "");
+  const configuredWs = process.env.NEXT_PUBLIC_WS_URL?.trim();
+  if (
+    typeof window !== "undefined" &&
+    (!configuredWs ||
+      configuredWs === "auto" ||
+      (configuredWs === "ws://localhost:8000/ws/v1/stream" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"))
+  ) {
+    const base = getApiBaseUrl().replace(/^http/, "ws").replace(/\/+$/, "");
+    return `${base}/ws/v1/stream`;
+  }
+  if (configuredWs && configuredWs !== "auto") {
+    return configuredWs;
+  }
+  const base = getApiBaseUrl().replace(/^http/, "ws").replace(/\/+$/, "");
   return `${base}/ws/v1/stream`;
 }
 
