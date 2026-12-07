@@ -9,17 +9,36 @@ import { MoneyWellMultiSelect, MoneyWellSelect } from "@/components/ui/MoneyWell
 
 const STRATEGY_PRESETS: Array<{ value: string; label: string; matchers: string[] }> = [
   { value: "ema_trend", label: "EMA Trend & Momentum", matchers: ["ema_trend"] },
+  { value: "rsi_momentum", label: "RSI Bullish Momentum (> 50)", matchers: ["rsi_momentum"] },
+  { value: "oversold", label: "RSI Oversold Bounce (< 38)", matchers: ["oversold", "rsi_oversold"] },
+  { value: "rsi_overbought", label: "RSI Overbought (>= 70)", matchers: ["rsi_overbought"] },
   { value: "orb_15m", label: "ORB 15m Breakout", matchers: ["orb_15m", "orb"] },
   { value: "20d_breakout", label: "20D Breakout", matchers: ["20d_breakout", "breakout_20d"] },
   { value: "reclaim_20sma", label: "Reclaim 20 SMA", matchers: ["reclaim_20sma", "reclaim_ma20"] },
   { value: "bull_flag", label: "Bull Flag", matchers: ["bull_flag"] },
-  { value: "oversold", label: "Oversold / Bounce", matchers: ["oversold"] },
 ];
 
-function matchesAnyStrategy(rawStrategy: string, selectedStrategies: string[]): boolean {
+function matchesAnyStrategy(
+  rawStrategy: string,
+  selectedStrategies: string[],
+  rsi14?: number | string | null,
+  rsiMa14?: number | string | null
+): boolean {
   if (selectedStrategies.length === 0) return true;
   const hay = rawStrategy.toLowerCase();
+  const r14 = rsi14 !== undefined && rsi14 !== null ? Number(rsi14) : NaN;
+  const rMa = rsiMa14 !== undefined && rsiMa14 !== null ? Number(rsiMa14) : NaN;
+
   return selectedStrategies.some((sel) => {
+    if (sel === "rsi_momentum" && Number.isFinite(r14)) {
+      if (r14 > 50 && (!Number.isFinite(rMa) || r14 >= rMa)) return true;
+    }
+    if (sel === "oversold" && Number.isFinite(r14) && r14 <= 38) {
+      return true;
+    }
+    if (sel === "rsi_overbought" && Number.isFinite(r14) && r14 >= 70) {
+      return true;
+    }
     const preset = STRATEGY_PRESETS.find((p) => p.value === sel);
     const terms = preset ? preset.matchers : [sel];
     return terms.some((term) => hay.includes(term.toLowerCase()));
@@ -78,7 +97,14 @@ export function ScannerAndSignalsView({
     const list = signals.filter((s) => {
       if (marketScope !== "ALL" && s.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && s.signal_type !== sideFilter) return false;
-      if (!matchesAnyStrategy(s.strategy, selectedStrategies)) {
+      if (
+        !matchesAnyStrategy(
+          s.strategy,
+          selectedStrategies,
+          s.technical_indicators?.rsi_14,
+          s.technical_indicators?.rsi_ma_14
+        )
+      ) {
         return false;
       }
       if (q && !s.symbol.toUpperCase().includes(q) && !s.company_name.toUpperCase().includes(q)) {
@@ -98,7 +124,7 @@ export function ScannerAndSignalsView({
     return scannerHits.filter((h) => {
       if (marketScope !== "ALL" && h.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && h.signal_bias !== sideFilter) return false;
-      if (!matchesAnyStrategy(h.setup_type, selectedStrategies)) {
+      if (!matchesAnyStrategy(h.setup_type, selectedStrategies, h.rsi_14, h.rsi_ma_14)) {
         return false;
       }
       if (emaScreenerOnly) {

@@ -181,6 +181,26 @@ def evaluate_ema_trend_momentum(
     rsi_info = compute_rsi_with_ma(closes, rsi_period=14, ma_period=14)
     rsi_14 = rsi_info["rsi_14"]
     rsi_ma_14 = rsi_info["rsi_ma_14"]
+    prev_rsi_14 = rsi_info["prev_rsi_14"]
+    prev_rsi_ma_14 = rsi_info["prev_rsi_ma_14"]
+
+    rsi_signal = "NEUTRAL"
+    if rsi_14 is not None:
+        if rsi_14 <= Decimal("35"):
+            rsi_signal = "RSI_OVERSOLD"
+        elif (
+            prev_rsi_14 is not None
+            and prev_rsi_ma_14 is not None
+            and rsi_ma_14 is not None
+            and prev_rsi_14 <= prev_rsi_ma_14
+            and rsi_14 > rsi_ma_14
+            and rsi_14 >= Decimal("50")
+        ):
+            rsi_signal = "RSI_BULLISH_CROSS"
+        elif rsi_14 >= Decimal("72") and rsi_ma_14 is not None and rsi_14 < rsi_ma_14:
+            rsi_signal = "RSI_OVERBOUGHT"
+        elif rsi_14 >= Decimal("55") and (rsi_ma_14 is None or rsi_14 >= rsi_ma_14):
+            rsi_signal = "RSI_MOMENTUM"
 
     vol_window = bars[-21:-1] if len(bars) >= 21 else bars[:-1]
     avg_vol_20 = sum(b.volume for b in vol_window) / max(1, len(vol_window))
@@ -281,6 +301,9 @@ def evaluate_ema_trend_momentum(
         "ema_alignment": ema_alignment,
         "rsi_14": rsi_14,
         "rsi_ma_14": rsi_ma_14,
+        "prev_rsi_14": prev_rsi_14,
+        "prev_rsi_ma_14": prev_rsi_ma_14,
+        "rsi_signal": rsi_signal,
         "atr_14": atr_14,
         "volume_ratio": vol_ratio,
         "fifty_two_week_high": _q2(derived_high_52w),

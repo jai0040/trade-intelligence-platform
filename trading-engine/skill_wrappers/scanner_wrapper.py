@@ -117,11 +117,27 @@ class ScannerSkillWrapper(BaseSkill):
                         signal_bias = SignalType.WATCH.value
                         level_price = Decimal(str(intraday_eval["level_price"]))
                         setup_timeframe = "5m"
+                    elif intraday_eval.get("rsi_signal") == "RSI_OVERSOLD":
+                        setup_type = "rsi_oversold"
+                        signal_bias = SignalType.BUY.value
+                        level_price = latest_5m.low
+                        setup_timeframe = "5m"
+                    elif intraday_eval.get("rsi_signal") == "RSI_BULLISH_CROSS":
+                        setup_type = "rsi_momentum_cross"
+                        signal_bias = SignalType.BUY.value
+                        level_price = latest_5m.close
+                        setup_timeframe = "5m"
+                    elif intraday_eval.get("rsi_signal") == "RSI_MOMENTUM":
+                        setup_type = "rsi_momentum"
+                        signal_bias = SignalType.WATCH.value
+                        level_price = latest_5m.high
+                        setup_timeframe = "5m"
 
             # Daily setups (mode == 'daily', or fallback when intraday had no signal)
             if setup_type is None:
                 active_eval = daily_ema_eval
                 setup_timeframe = "1d"
+                daily_rsi_signal = str(daily_ema_eval.get("rsi_signal") or "")
                 if daily_ema_eval.get("matched_setup") == "ema_trend_momentum":
                     setup_type = "ema_trend_momentum"
                     signal_bias = str(daily_ema_eval["signal_bias"])
@@ -142,6 +158,14 @@ class ScannerSkillWrapper(BaseSkill):
                     setup_type = "oversold_bounce"
                     signal_bias = SignalType.BUY.value
                     level_price = last_bar.low
+                elif daily_rsi_signal == "RSI_BULLISH_CROSS":
+                    setup_type = "rsi_momentum_cross"
+                    signal_bias = SignalType.BUY.value
+                    level_price = last_bar.close
+                elif daily_rsi_signal == "RSI_OVERSOLD":
+                    setup_type = "rsi_oversold"
+                    signal_bias = SignalType.WATCH.value
+                    level_price = last_bar.high
                 elif daily_ema_eval.get("matched_setup") == "ema_trend_watch":
                     setup_type = "ema_trend_watch"
                     signal_bias = SignalType.WATCH.value

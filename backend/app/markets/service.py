@@ -681,48 +681,81 @@ def fetch_instrument_bars(
         ][-limit:]
 
         q = quotes.get(target.instrument_id)
-        if q is not None and q.last_price > Decimal("0") and timeframe != "1d":
-            step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
+        if q is not None and q.last_price > Decimal("0"):
             adapter = get_market_adapter(target.market_code)
+            tz = adapter.local_timezone()
             is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
                 target.exchange_code, now
             )
-            if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
-                last_bar = chart_bars[-1]
-                last_bar["close"] = q.last_price
-                last_bar["high"] = max(last_bar["high"], q.last_price)
-                last_bar["low"] = min(last_bar["low"], q.last_price)
-                last_bar["is_complete"] = False
-            elif is_market_open:
-                tz = adapter.local_timezone()
-                now_local = now.astimezone(tz)
-                sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
-                now_min = now_local.hour * 60 + now_local.minute
-                if now_min >= sess_open_min:
-                    bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
-                    bucket_start_local = now_local.replace(
-                        hour=(sess_open_min + bucket_offset) // 60,
-                        minute=(sess_open_min + bucket_offset) % 60,
-                        second=0,
-                        microsecond=0,
+            if timeframe == "1d":
+                today_local = now.astimezone(tz).date()
+                quote_today = q.quote_timestamp_utc.astimezone(tz).date() == today_local
+                if chart_bars and chart_bars[-1]["bar_start_utc"].astimezone(tz).date() == today_local:
+                    last_bar = chart_bars[-1]
+                    last_bar["close"] = q.last_price
+                    last_bar["high"] = max(last_bar["high"], q.last_price)
+                    last_bar["low"] = min(last_bar["low"], q.last_price)
+                    last_bar["is_complete"] = not is_market_open
+                elif is_market_open or quote_today:
+                    day_start_local = now.astimezone(tz).replace(
+                        hour=9, minute=15 if target.market_code == MarketCode.IN else 30, second=0, microsecond=0
                     )
-                    bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
-                    bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
-                    if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
-                        prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
-                        chart_bars.append(
-                            {
-                                "bar_start_utc": bucket_start_utc,
-                                "bar_end_utc": bucket_end_utc,
-                                "open": prev_close_bar,
-                                "high": max(prev_close_bar, q.last_price),
-                                "low": min(prev_close_bar, q.last_price),
-                                "close": q.last_price,
-                                "volume": 0,
-                                "is_complete": False,
-                            }
+                    day_start_utc = day_start_local.astimezone(timezone.utc)
+                    prev_close_bar = (
+                        q.prev_close
+                        if q.prev_close > Decimal("0")
+                        else (chart_bars[-1]["close"] if chart_bars else q.last_price)
+                    )
+                    chart_bars.append(
+                        {
+                            "bar_start_utc": day_start_utc,
+                            "bar_end_utc": day_start_utc + timedelta(days=1),
+                            "open": prev_close_bar,
+                            "high": max(prev_close_bar, q.last_price),
+                            "low": min(prev_close_bar, q.last_price),
+                            "close": q.last_price,
+                            "volume": q.volume,
+                            "is_complete": not is_market_open,
+                        }
+                    )
+                    chart_bars = chart_bars[-limit:]
+            else:
+                step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
+                if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
+                    last_bar = chart_bars[-1]
+                    last_bar["close"] = q.last_price
+                    last_bar["high"] = max(last_bar["high"], q.last_price)
+                    last_bar["low"] = min(last_bar["low"], q.last_price)
+                    last_bar["is_complete"] = False
+                elif is_market_open:
+                    now_local = now.astimezone(tz)
+                    sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
+                    now_min = now_local.hour * 60 + now_local.minute
+                    if now_min >= sess_open_min:
+                        bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
+                        bucket_start_local = now_local.replace(
+                            hour=(sess_open_min + bucket_offset) // 60,
+                            minute=(sess_open_min + bucket_offset) % 60,
+                            second=0,
+                            microsecond=0,
                         )
-                        chart_bars = chart_bars[-limit:]
+                        bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
+                        bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
+                        if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
+                            prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
+                            chart_bars.append(
+                                {
+                                    "bar_start_utc": bucket_start_utc,
+                                    "bar_end_utc": bucket_end_utc,
+                                    "open": prev_close_bar,
+                                    "high": max(prev_close_bar, q.last_price),
+                                    "low": min(prev_close_bar, q.last_price),
+                                    "close": q.last_price,
+                                    "volume": 0,
+                                    "is_complete": False,
+                                }
+                            )
+                            chart_bars = chart_bars[-limit:]
 
         live_quote_payload: dict[str, Any] | None = None
         if q is not None:
@@ -805,19 +838,10 @@ def _quantize_2(val: float | Decimal | None) -> Decimal | None:
 def _compute_rsi_14(closes: list[float]) -> Decimal | None:
     if len(closes) < 15:
         return None
-    gains: list[float] = []
-    losses: list[float] = []
-    for idx in range(len(closes) - 14, len(closes)):
-        diff = closes[idx] - closes[idx - 1]
-        gains.append(max(diff, 0.0))
-        losses.append(max(-diff, 0.0))
-    avg_gain = sum(gains) / 14.0
-    avg_loss = sum(losses) / 14.0
-    if avg_loss == 0.0:
-        return Decimal("100.00")
-    rs = avg_gain / avg_loss
-    rsi = 100.0 - (100.0 / (1.0 + rs))
-    return Decimal(str(round(rsi, 2)))
+    from signal_engine.indicators import compute_rsi_series
+
+    series = compute_rsi_series(closes, period=14)
+    return series[-1] if series else None
 
 
 def _fetch_yahoo_1y_chart(symbol: str, exchange_code: ExchangeCode) -> dict[str, Any] | None:
@@ -959,11 +983,14 @@ def _build_instrument_dossier(
     news_items = news_fut.result()
     data_sources: list[str] = [provider.provider_code]
     closes: list[float] = []
+    last_close_date: Any = None
     high_52w: float | None = None
     low_52w: float | None = None
     day_high: float | None = None
     day_low: float | None = None
     company_name = target.company_name
+    adapter = get_market_adapter(target.market_code)
+    tz = adapter.local_timezone()
 
     if yf_data:
         data_sources.append("yahoo_finance")
@@ -982,26 +1009,44 @@ def _build_instrument_dossier(
         if meta.get("regularMarketDayLow"):
             day_low = float(meta["regularMarketDayLow"])
 
+        raw_timestamps = yf_data.get("timestamp") or []
         raw_closes = (
             ((yf_data.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
         )
-        closes = [float(c) for c in raw_closes if c is not None and float(c) > 0]
+        for idx_bar, c in enumerate(raw_closes):
+            if c is not None and float(c) > 0:
+                closes.append(float(c))
+                if idx_bar < len(raw_timestamps) and raw_timestamps[idx_bar]:
+                    last_close_date = datetime.fromtimestamp(
+                        float(raw_timestamps[idx_bar]), tz=timezone.utc
+                    ).astimezone(tz).date()
 
     # Fallback to provider 1d bars if Yahoo daily closes unavailable
     if len(closes) < 15:
         try:
             daily_bars = provider.get_bars(target, "1d", now - timedelta(days=365), now)
             closes = [float(b.close) for b in daily_bars if b.close > Decimal("0")]
-            if daily_bars and day_high is None:
-                day_high = float(daily_bars[-1].high)
-                day_low = float(daily_bars[-1].low)
-            if daily_bars and high_52w is None:
-                high_52w = max(float(b.high) for b in daily_bars)
-                low_52w = min(float(b.low) for b in daily_bars)
+            if daily_bars:
+                last_close_date = daily_bars[-1].bar_start_utc.astimezone(tz).date()
+                if day_high is None:
+                    day_high = float(daily_bars[-1].high)
+                    day_low = float(daily_bars[-1].low)
+                if high_52w is None:
+                    high_52w = max(float(b.high) for b in daily_bars)
+                    low_52w = min(float(b.low) for b in daily_bars)
         except ProviderUnavailableError:
             pass
 
     live_price = float(q.last_price) if q is not None else (closes[-1] if closes else 0.0)
+    # Sync today's live market price into daily closes so RSI/EMA indicators reflect live LTP
+    if live_price > 0 and closes:
+        today_local = now.astimezone(tz).date()
+        is_open_now = bool(adapter.get_live_session_phase(target.exchange_code, now)[0])
+        quote_is_today = q is not None and q.quote_timestamp_utc.astimezone(tz).date() == today_local
+        if last_close_date == today_local:
+            closes[-1] = live_price
+        elif is_open_now or quote_is_today:
+            closes.append(live_price)
     if high_52w is None and closes:
         high_52w = max(closes + ([live_price] if live_price > 0 else []))
     if low_52w is None and closes:

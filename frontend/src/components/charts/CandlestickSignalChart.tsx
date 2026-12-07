@@ -14,6 +14,15 @@ import {
 } from "lightweight-charts";
 import type { OHLCVBarItem } from "@/lib/api";
 
+export interface LiveChartIndicators {
+  ema10: number | null;
+  ema20: number | null;
+  ema50: number | null;
+  ema200: number | null;
+  rsi14: number | null;
+  rsiMa14: number | null;
+}
+
 interface CandlestickSignalChartProps {
   bars: OHLCVBarItem[];
   symbolKey?: string;
@@ -24,6 +33,7 @@ interface CandlestickSignalChartProps {
   currency: "INR" | "USD";
   height?: number;
   isLive?: boolean;
+  onIndicatorsUpdate?: (indicators: LiveChartIndicators) => void;
 }
 
 interface HoveredBarStats {
@@ -36,6 +46,8 @@ interface HoveredBarStats {
   change: number;
   changePct: number;
   isComplete: boolean;
+  rsi14: number | null;
+  rsiMa14: number | null;
 }
 
 function formatExchangeTime(epochSec: number, currency: "INR" | "USD", timeframe?: string): string {
@@ -145,9 +157,12 @@ export function CandlestickSignalChart({
   currency,
   height = 560,
   isLive = false,
+  onIndicatorsUpdate,
 }: CandlestickSignalChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const onIndicatorsUpdateRef = useRef(onIndicatorsUpdate);
+  onIndicatorsUpdateRef.current = onIndicatorsUpdate;
   const chartRef = useRef<IChartApi | null>(null);
   const rsiChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -161,7 +176,9 @@ export function CandlestickSignalChart({
   const rsiMaSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastViewKeyRef = useRef<string>("");
-  const barLookupRef = useRef<Map<number, { bar: OHLCVBarItem; prevClose: number }>>(new Map());
+  const barLookupRef = useRef<
+    Map<number, { bar: OHLCVBarItem; prevClose: number; rsi14: number | null; rsiMa14: number | null }>
+  >(new Map());
   const [hovered, setHovered] = useState<HoveredBarStats | null>(null);
   const [showEma, setShowEma] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
@@ -322,6 +339,8 @@ export function CandlestickSignalChart({
         change: chg,
         changePct: chgPct,
         isComplete: match.bar.is_complete,
+        rsi14: match.rsi14,
+        rsiMa14: match.rsiMa14,
       });
     });
 
@@ -365,6 +384,17 @@ export function CandlestickSignalChart({
         color: "#A855F7",
         lineWidth: 2,
         priceLineVisible: false,
+        autoscaleInfoProvider: (original: () => { priceRange?: { minValue: number; maxValue: number } } | null) => {
+          const res = original();
+          const minVal = res?.priceRange ? Math.min(20, res.priceRange.minValue) : 20;
+          const maxVal = res?.priceRange ? Math.max(80, res.priceRange.maxValue) : 80;
+          return {
+            priceRange: {
+              minValue: Math.max(0, minVal),
+              maxValue: Math.min(100, maxVal),
+            },
+          };
+        },
       });
       const rsiMaLine = rsiChart.addLineSeries({
         color: "#F59E0B",
@@ -502,13 +532,6 @@ export function CandlestickSignalChart({
 
     if (normalized.length === 0) return;
 
-    const lookup = new Map<number, { bar: OHLCVBarItem; prevClose: number }>();
-    normalized.forEach((pt, idx) => {
-      const prev = idx > 0 ? normalized[idx - 1].close : pt.open;
-      lookup.set(Number(pt.time), { bar: pt.bar, prevClose: prev });
-    });
-    barLookupRef.current = lookup;
-
     candleSeries.setData(
       normalized.map((pt) => ({
         time: pt.time,
@@ -534,23 +557,41 @@ export function CandlestickSignalChart({
     const ema200Vals = calcEmaSeries(closes, 200);
     const rsiVals = calcRsiSeries(closes, 14);
     const rsiMaVals = calcRsiMaSeries(rsiVals, 14);
+
+    const lookup = new Map<
+      number,
+      { bar: OHLCVBarItem; prevClose: number; rsi14: number | null; rsiMa14: number | null }
+    >();
+    normalized.forEach((pt, idx) => {
+      const prev = idx > 0 ? normalized[idx - 1].close : pt.open;
+      lookup.set(Number(pt.time), {
+        bar: pt.bar,
+        prevClose: prev,
+        rsi14: rsiVals[idx] ?? null,
+        rsiMa14: rsiMaVals[idx] ?? null,
+      });
+    });
+    barLookupRef.current = lookup;
+
     const latestRsi = rsiVals[rsiVals.length - 1] ?? null;
     const rsiMa14 = rsiMaVals[rsiMaVals.length - 1] ?? null;
-
-    setLatestIndicators({
+    const nextIndicators: LiveChartIndicators = {
       ema10: ema10Vals[ema10Vals.length - 1] ?? null,
       ema20: ema20Vals[ema20Vals.length - 1] ?? null,
       ema50: ema50Vals[ema50Vals.length - 1] ?? null,
       ema200: ema200Vals[ema200Vals.length - 1] ?? null,
       rsi14: latestRsi,
       rsiMa14,
-    });
+    };
+
+    setLatestIndicators(nextIndicators);
+    onIndicatorsUpdateRef.current?.(nextIndicators);
 
     const toLineData = (vals: (number | null)[]) =>
       showEma
-        ? normalized
-            .map((pt, i) => (vals[i] !== null ? { time: pt.time, value: vals[i] as number } : null))
-            .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+        ? normalized.map((pt, i) =>
+            vals[i] !== null ? { time: pt.time, value: vals[i] as number } : { time: pt.time }
+          )
         : [];
 
     ema10SeriesRef.current?.setData(toLineData(ema10Vals));
@@ -559,15 +600,16 @@ export function CandlestickSignalChart({
     ema200SeriesRef.current?.setData(toLineData(ema200Vals));
 
     if (showRsiPane) {
+      // Preserve exact 1:1 logical index alignment with candles using WhitespaceData for initial warm-up bars
       rsiLineSeriesRef.current?.setData(
-        normalized
-          .map((pt, i) => (rsiVals[i] !== null ? { time: pt.time, value: rsiVals[i] as number } : null))
-          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+        normalized.map((pt, i) =>
+          rsiVals[i] !== null ? { time: pt.time, value: rsiVals[i] as number } : { time: pt.time }
+        )
       );
       rsiMaSeriesRef.current?.setData(
-        normalized
-          .map((pt, i) => (rsiMaVals[i] !== null ? { time: pt.time, value: rsiMaVals[i] as number } : null))
-          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null)
+        normalized.map((pt, i) =>
+          rsiMaVals[i] !== null ? { time: pt.time, value: rsiMaVals[i] as number } : { time: pt.time }
+        )
       );
     }
 
@@ -736,6 +778,8 @@ export function CandlestickSignalChart({
         ? ((Number(latest.close) - Number(prev.close)) / Number(prev.close)) * 100
         : 0,
     isComplete: latest.is_complete,
+    rsi14: latestIndicators.rsi14,
+    rsiMa14: latestIndicators.rsiMa14,
   };
   const isUp = activeStats.close >= activeStats.open;
   const sym = currency === "INR" ? "₹" : "$";
@@ -852,10 +896,10 @@ export function CandlestickSignalChart({
         <div className="relative w-full border-t border-border bg-white dark:bg-[#131722]" style={{ height: 116 }}>
           <div className="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 text-[10px] font-mono">
             <span className="text-purple-600 dark:text-purple-400 font-semibold">
-              RSI(14) {latestIndicators.rsi14 !== null ? latestIndicators.rsi14.toFixed(1) : "—"}
+              RSI(14) {activeStats.rsi14 !== null ? activeStats.rsi14.toFixed(2) : "—"}
             </span>
             <span className="text-amber-600 dark:text-amber-400 font-semibold">
-              RSI MA {latestIndicators.rsiMa14 !== null ? latestIndicators.rsiMa14.toFixed(1) : "—"}
+              RSI MA {activeStats.rsiMa14 !== null ? activeStats.rsiMa14.toFixed(2) : "—"}
             </span>
           </div>
           <div ref={rsiContainerRef} style={{ height: 115 }} className="w-full" />

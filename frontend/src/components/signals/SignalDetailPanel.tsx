@@ -39,6 +39,7 @@ import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { AnimatedMetricValue, useAnimatedProgress } from "@/components/ui/AnimatedMetrics";
+import type { LiveChartIndicators } from "@/components/charts/CandlestickSignalChart";
 
 interface SignalDetailPanelProps {
   signal: TradingSignalItem;
@@ -69,6 +70,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const [barsLoading, setBarsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [barsError, setBarsError] = useState<string | null>(null);
+  const [liveIndicators, setLiveIndicators] = useState<LiveChartIndicators | null>(null);
   const [copiedTicket, setCopiedTicket] = useState(false);
 
   // Personal position sizing calculator state (never places orders)
@@ -117,6 +119,10 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
       }
     }
   };
+
+  useEffect(() => {
+    setLiveIndicators(null);
+  }, [signal.instrument_id, timeframe]);
 
   useEffect(() => {
     let cancelled = false;
@@ -438,20 +444,27 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                   </div>
                 </>
               )}
-              {signal.technical_indicators?.rsi_14 && (
+              {(liveIndicators?.rsi14 !== null && liveIndicators?.rsi14 !== undefined) ||
+              signal.technical_indicators?.rsi_14 ? (
                 <>
                   <span className="text-muted-foreground/30">•</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-muted-foreground text-[10px] font-semibold">RSI:</span>
+                    <span className="text-muted-foreground text-[10px] font-semibold">
+                      RSI ({timeframe}):
+                    </span>
                     <span className="text-foreground font-bold">
-                      {signal.technical_indicators.rsi_14}
-                      {signal.technical_indicators.rsi_ma_14
-                        ? ` / MA ${signal.technical_indicators.rsi_ma_14}`
-                        : ""}
+                      {liveIndicators?.rsi14 !== null && liveIndicators?.rsi14 !== undefined
+                        ? liveIndicators.rsi14.toFixed(2)
+                        : signal.technical_indicators?.rsi_14}
+                      {liveIndicators?.rsiMa14 !== null && liveIndicators?.rsiMa14 !== undefined
+                        ? ` / MA ${liveIndicators.rsiMa14.toFixed(2)}`
+                        : signal.technical_indicators?.rsi_ma_14
+                          ? ` / MA ${signal.technical_indicators.rsi_ma_14}`
+                          : ""}
                     </span>
                   </div>
                 </>
-              )}
+              ) : null}
             </div>
 
             <div className="relative rounded-xl overflow-hidden">
@@ -482,6 +495,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                   currency={signal.currency}
                   height={460}
                   isLive={true}
+                  onIndicatorsUpdate={setLiveIndicators}
                 />
               )}
             </div>
