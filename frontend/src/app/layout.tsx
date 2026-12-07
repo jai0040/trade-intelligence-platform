@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MoneyWell Investments — Equity & Order Flow Intelligence",
+  title: "MoneyWell AI Dashboard — Equity & Order Flow Intelligence",
   description:
     "Signals-Only market intelligence, EMA Trend & Momentum screener, and live Order Flow & Zones for Indian (NSE/BSE) equity markets.",
   icons: {

@@ -9,9 +9,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.security import normalize_email, validate_password_strength
+
 
 class ProfileUpdateRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    email: str | None = Field(default=None, min_length=5, max_length=254)
     country_code: Literal["IN", "US", "GB", "SG", "AE", "CA", "AU"] | None = None
 
     @field_validator("full_name")
@@ -23,6 +26,23 @@ class ProfileUpdateRequest(BaseModel):
         if len(cleaned) < 2:
             raise ValueError("Full name must be at least 2 characters.")
         return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_email(value)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=10, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
 
 class UserPreferencesResponse(BaseModel):

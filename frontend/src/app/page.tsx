@@ -361,12 +361,12 @@ export default function TradingIntelligenceDashboardPage() {
         <section className="max-w-xl mx-auto my-12 rounded-2xl border border-border bg-card p-8 text-center space-y-5">
           <img
             src="/moneywell-logo.jpg"
-            alt="MoneyWell Investments"
+            alt="MoneyWell AI Dashboard"
             className="mx-auto h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-500/40"
           />
           <div className="space-y-2">
             <h1 className="text-2xl font-semibold tracking-tight">
-              MoneyWell Investments
+              MoneyWell AI Dashboard
             </h1>
             <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
               Your trusted Investment Partner

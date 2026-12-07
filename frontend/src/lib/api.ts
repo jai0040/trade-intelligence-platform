@@ -808,10 +808,22 @@ export const updateUserPreferences = (patch: Partial<UserPreferences>) =>
     method: "PATCH",
     body: JSON.stringify(patch),
   });
-export const updateUserProfile = (patch: { full_name?: string; country_code?: string }) =>
+export const updateUserProfile = (patch: {
+  full_name?: string;
+  email?: string;
+  country_code?: string;
+}) =>
   apiFetch<UserProfile>("/api/v1/users/me/profile", {
     method: "PATCH",
     body: JSON.stringify(patch),
+  });
+export const changeUserPassword = (payload: {
+  current_password: string;
+  new_password: string;
+}) =>
+  apiFetch<{ message: string }>("/api/v1/users/me/change-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 
 // --- Phase 8: Trading Journal Types & APIs ---
@@ -1033,6 +1045,21 @@ export const createAdminUser = (payload: {
 }) =>
   apiFetch<AdminUserItem>("/api/v1/admin/users", {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const updateAdminUser = (
+  userId: string,
+  payload: {
+    full_name?: string;
+    email?: string;
+    new_password?: string;
+    role?: "subscriber" | "admin" | "super_admin";
+    country_code?: "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER";
+  }
+) =>
+  apiFetch<AdminUserItem>(`/api/v1/admin/users/${userId}`, {
+    method: "PATCH",
     body: JSON.stringify(payload),
   });
 

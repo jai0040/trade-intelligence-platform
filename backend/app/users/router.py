@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
@@ -17,15 +17,17 @@ from app.authentication.dependencies import (
     get_db,
     require_csrf,
 )
-from app.authentication.schemas import UserProfileResponse
+from app.authentication.schemas import MessageResponse, UserProfileResponse
 from app.core.audit import record_audit_event
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
+from app.core.security import hash_password, verify_password
 from app.markets.service import (
     fetch_live_quotes_for_sql_instruments,
     resolve_or_provision_sql_instrument,
 )
 from app.users.schemas import (
+    PasswordChangeRequest,
     ProfileUpdateRequest,
     UserPreferencesResponse,
     UserPreferencesUpdateRequest,
@@ -35,6 +37,7 @@ from app.users.schemas import (
     WatchlistResponse,
     WatchlistUpdateRequest,
 )
+from database.models.identity import User
 from database.models.markets import Instrument
 from database.models.workspace import UserPreference, Watchlist, WatchlistItem
 
@@ -133,6 +136,18 @@ def update_my_profile(
     if payload.full_name is not None:
         user.full_name = payload.full_name
         changed_fields.append("full_name")
+    if payload.email is not None and payload.email != user.email.lower():
+        existing = db.execute(
+            select(User).where(func.lower(User.email) == payload.email, User.id != user.id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise APIError(
+                status_code=409,
+                code="CONFLICT",
+                message="An account with this email address already exists.",
+            )
+        user.email = payload.email
+        changed_fields.append("email")
     if payload.country_code is not None:
         user.country_code = payload.country_code
         changed_fields.append("country_code")
@@ -162,6 +177,46 @@ def update_my_profile(
         entitled_markets=auth.entitled_markets,
         last_login_at=user.last_login_at,
     )
+
+
+@router.post(
+    "/users/me/change-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def change_my_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
+    db: DbSession = Depends(get_db),
+) -> MessageResponse:
+    """Verify current password and update password hash for the authenticated user."""
+    user = auth.user
+    if not verify_password(user.password_hash, payload.current_password):
+        raise APIError(
+            status_code=401,
+            code="INVALID_CREDENTIALS",
+            message="Current password is incorrect.",
+        )
+    if verify_password(user.password_hash, payload.new_password):
+        raise APIError(
+            status_code=400,
+            code="VALIDATION_ERROR",
+            message="New password must be different from your current password.",
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    record_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="USER_PASSWORD_CHANGED",
+        resource_type="user",
+        resource_id=user.id,
+        metadata={"method": "self_service"},
+        ip_address=extract_client_ip(request),
+    )
+    db.commit()
+    return MessageResponse(message="Password updated successfully.")
 
 
 @router.get("/users/me/preferences", response_model=UserPreferencesResponse)

@@ -48,10 +48,10 @@ export default function RegisterPage() {
         <div className="space-y-2 text-center">
           <img
             src="/moneywell-logo.jpg"
-            alt="MoneyWell Investments"
+            alt="MoneyWell AI Dashboard"
             className="mx-auto h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-500/40"
           />
-          <h1 className="text-2xl font-semibold tracking-tight">Join MoneyWell Investments</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Join MoneyWell AI Dashboard</h1>
           <p className="text-sm text-muted-foreground">
             Your trusted Investment Partner • Signals-only NSE/BSE equity intelligence. Never executes live orders.
           </p>

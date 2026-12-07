@@ -5,6 +5,9 @@ import {
   Bell,
   BellRing,
   CheckCheck,
+  Eye,
+  EyeOff,
+  KeyRound,
   LineChart,
   Plus,
   RefreshCw,
@@ -15,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  changeUserPassword,
   clearNotifications,
   createPriceAlert,
   deleteNotification,
@@ -670,24 +674,73 @@ interface AccountSettingsViewProps {
 
 export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSettingsViewProps) {
   const [fullName, setFullName] = useState(user.full_name);
+  const [email, setEmail] = useState(user.email);
   const [budgetInr, setBudgetInr] = useState(userPrefs?.default_budget_inr ?? "200000.00");
   const [maxLossInr, setMaxLossInr] = useState(userPrefs?.default_max_loss_inr ?? "2000.00");
   const [budgetUsd, setBudgetUsd] = useState(userPrefs?.default_budget_usd ?? "5000.00");
   const [maxLossUsd, setMaxLossUsd] = useState(userPrefs?.default_max_loss_usd ?? "50.00");
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwErr, setPwErr] = useState<string | null>(null);
+  const [savingPw, setSavingPw] = useState(false);
+
+  useEffect(() => {
+    setFullName(user.full_name);
+    setEmail(user.email);
+  }, [user.full_name, user.email]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavedMsg(null);
-    await updateUserProfile({ full_name: fullName });
-    await updateUserPreferences({
-      default_budget_inr: budgetInr,
-      default_max_loss_inr: maxLossInr,
-      default_budget_usd: budgetUsd,
-      default_max_loss_usd: maxLossUsd,
-    });
-    await onRefresh();
-    setSavedMsg("Profile and default risk sizing preferences saved.");
+    setProfileErr(null);
+    setSavingProfile(true);
+    try {
+      await updateUserProfile({ full_name: fullName.trim(), email: email.trim() });
+      await updateUserPreferences({
+        default_budget_inr: budgetInr,
+        default_max_loss_inr: maxLossInr,
+        default_budget_usd: budgetUsd,
+        default_max_loss_usd: maxLossUsd,
+      });
+      await onRefresh();
+      setSavedMsg("Profile (Name & Email) and default risk sizing preferences saved.");
+    } catch (err: unknown) {
+      setProfileErr(err instanceof Error ? err.message : "Failed to save account profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    setPwErr(null);
+    if (newPassword !== confirmPassword) {
+      setPwErr("New password and confirmation do not match.");
+      return;
+    }
+    setSavingPw(true);
+    try {
+      const res = await changeUserPassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setPwMsg(res.message);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err: unknown) {
+      setPwErr(err instanceof Error ? err.message : "Failed to change password");
+    } finally {
+      setSavingPw(false);
+    }
   };
 
   return (
@@ -703,15 +756,28 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
       </div>
 
       <form onSubmit={handleSave} className="rounded-xl border border-border bg-card p-5 space-y-4">
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium">Full Name</label>
-          <input
-            type="text"
-            required
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">Full Name</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">Email ID</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-mono">
@@ -761,14 +827,104 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
           )}
         </div>
 
+        {profileErr && <p className="text-xs text-red-400">{profileErr}</p>}
         {savedMsg && <p className="text-xs text-emerald-400">{savedMsg}</p>}
 
         <button
           type="submit"
-          className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:opacity-90"
+          disabled={savingProfile}
+          className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>Save Preferences</span>
+          <span>{savingProfile ? "Saving..." : "Save Profile & Preferences"}</span>
+        </button>
+      </form>
+
+      {/* Change Password Card */}
+      <form onSubmit={handleChangePassword} className="rounded-xl border border-border bg-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-accent" />
+            Change Password
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowPasswords((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {showPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            <span>{showPasswords ? "Hide" : "Show"}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="space-y-1">
+            <label className="text-muted-foreground block">Current Password</label>
+            <input
+              type={showPasswords ? "text" : "password"}
+              required
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-muted-foreground block">New Password</label>
+            <input
+              type={showPasswords ? "text" : "password"}
+              required
+              minLength={10}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Min 10 chars (A-z, 0-9, !@#)"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-muted-foreground block">Confirm New Password</label>
+            <input
+              type={showPasswords ? "text" : "password"}
+              required
+              minLength={10}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+          {[
+            { ok: newPassword.length >= 10, label: "10+ chars" },
+            { ok: /[A-Z]/.test(newPassword), label: "Uppercase (A-Z)" },
+            { ok: /[a-z]/.test(newPassword), label: "Lowercase (a-z)" },
+            { ok: /\d/.test(newPassword), label: "Number (0-9)" },
+            { ok: /[^A-Za-z0-9]/.test(newPassword), label: "Symbol (@#$)" },
+          ].map((rule) => (
+            <span
+              key={rule.label}
+              className={cn(
+                "px-2 py-0.5 rounded border",
+                rule.ok
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                  : "border-border bg-muted/30 text-muted-foreground"
+              )}
+            >
+              {rule.ok ? "✓" : "•"} {rule.label}
+            </span>
+          ))}
+        </div>
+
+        {pwErr && <p className="text-xs text-red-400">{pwErr}</p>}
+        {pwMsg && <p className="text-xs text-emerald-400">{pwMsg}</p>}
+
+        <button
+          type="submit"
+          disabled={savingPw}
+          className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span>{savingPw ? "Updating Password..." : "Update Password"}</span>
         </button>
       </form>
     </div>

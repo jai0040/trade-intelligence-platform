@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -40,6 +41,7 @@ import {
   revokeAdminUserSession,
   toggleAdminKillSwitch,
   triggerAdminWorkflow,
+  updateAdminUser,
   updateAdminUserStatus,
   type AdminOverview,
   type AdminUserItem,
@@ -84,6 +86,16 @@ export function SuperAdminView() {
   const [assignDays, setAssignDays] = useState("30");
   const [assignSubmitting, setAssignSubmitting] = useState(false);
 
+  // Edit User drawer (Name, Email, Password, Role, Country)
+  const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editRole, setEditRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
+  const [editCountry, setEditCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER">("IN");
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+
   // Plan creation form
   const [newPlanCode, setNewPlanCode] = useState("");
   const [newPlanName, setNewPlanName] = useState("");
@@ -124,7 +136,7 @@ export function SuperAdminView() {
     }
   };
 
-  const generateStrongPassword = () => {
+  const buildStrongPassword = () => {
     const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     const lower = "abcdefghijkmnopqrstuvwxyz";
     const digits = "23456789";
@@ -142,8 +154,68 @@ export function SuperAdminView() {
       const j = Math.floor(Math.random() * (i + 1));
       [chars[i], chars[j]] = [chars[j], chars[i]];
     }
-    setNewUserPassword(chars.join(""));
+    return chars.join("");
+  };
+
+  const generateStrongPassword = () => {
+    setNewUserPassword(buildStrongPassword());
     setShowNewPassword(true);
+  };
+
+  const openEditUserDrawer = (u: AdminUserItem) => {
+    setAssigningUser(null);
+    setEditingUser(u);
+    setEditFullName(u.full_name);
+    setEditEmail(u.email);
+    setEditPassword("");
+    setShowEditPassword(false);
+    setEditRole(
+      (u.role === "super_admin" || u.role === "admin" ? u.role : "subscriber") as
+        | "subscriber"
+        | "admin"
+        | "super_admin"
+    );
+    const validCountries = ["IN", "US", "GB", "SG", "AE", "CA", "AU", "OTHER"];
+    setEditCountry(
+      (validCountries.includes(u.country_code) ? u.country_code : "IN") as
+        | "IN"
+        | "US"
+        | "GB"
+        | "SG"
+        | "AE"
+        | "CA"
+        | "AU"
+        | "OTHER"
+    );
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setError(null);
+    setMessage(null);
+    setSavingUserEdit(true);
+    try {
+      const updated = await updateAdminUser(editingUser.id, {
+        full_name: editFullName.trim(),
+        email: editEmail.trim(),
+        new_password: editPassword ? editPassword : undefined,
+        role: editRole,
+        country_code: editCountry,
+      });
+      setMessage(
+        `Updated user ${updated.full_name} (${updated.email})${
+          editPassword ? " — password changed & active sessions reset" : ""
+        }.`
+      );
+      setEditingUser(null);
+      setEditPassword("");
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to update user account");
+    } finally {
+      setSavingUserEdit(false);
+    }
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -621,6 +693,164 @@ export function SuperAdminView() {
             </form>
           )}
 
+          {/* Edit Existing User Drawer */}
+          {editingUser && (
+            <form
+              onSubmit={handleSaveUserEdit}
+              className="rounded-xl border border-accent/40 bg-card p-5 space-y-4 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold flex items-center gap-2">
+                    <Pencil className="h-4 w-4 text-accent" />
+                    Edit User Account — {editingUser.email}
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Update Name, Email ID, Role, Region, or set a New Password (leave password blank to keep current).
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="text-muted-foreground block mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">Email ID</label>
+                  <input
+                    type="email"
+                    required
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">New Password (Optional)</label>
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <input
+                        type={showEditPassword ? "text" : "password"}
+                        minLength={10}
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        placeholder="Leave blank to keep existing"
+                        className="w-full rounded-lg border border-border bg-background pl-3 pr-8 py-2 font-mono outline-none focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditPassword((v) => !v)}
+                        className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                        title={showEditPassword ? "Hide password" : "Show password"}
+                      >
+                        {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditPassword(buildStrongPassword());
+                        setShowEditPassword(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-2.5 py-2 text-[11px] font-mono hover:bg-muted"
+                      title="Generate compliant strong password"
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-accent" />
+                      <span>Gen</span>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">Role</label>
+                  <select
+                    value={editRole}
+                    onChange={(e) =>
+                      setEditRole(e.target.value as "subscriber" | "admin" | "super_admin")
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
+                  >
+                    <option value="subscriber">Subscriber (Signals User)</option>
+                    <option value="admin">Admin</option>
+                    <option value="super_admin">Super Admin</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-muted-foreground block mb-1">Region</label>
+                  <select
+                    value={editCountry}
+                    onChange={(e) =>
+                      setEditCountry(
+                        e.target.value as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER"
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent"
+                  >
+                    <option value="IN">IN (India)</option>
+                    {ENABLE_US_MARKET && <option value="US">US</option>}
+                    <option value="GB">GB</option>
+                    <option value="SG">SG</option>
+                    <option value="AE">AE</option>
+                    <option value="CA">CA</option>
+                    <option value="AU">AU</option>
+                    <option value="OTHER">OTHER</option>
+                  </select>
+                </div>
+              </div>
+
+              {editPassword && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  {[
+                    { ok: editPassword.length >= 10, label: "10+ chars" },
+                    { ok: /[A-Z]/.test(editPassword), label: "Uppercase (A-Z)" },
+                    { ok: /[a-z]/.test(editPassword), label: "Lowercase (a-z)" },
+                    { ok: /\d/.test(editPassword), label: "Number (0-9)" },
+                    { ok: /[^A-Za-z0-9]/.test(editPassword), label: "Symbol (@#$)" },
+                  ].map((rule) => (
+                    <span
+                      key={rule.label}
+                      className={cn(
+                        "px-2 py-0.5 rounded border",
+                        rule.ok
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                          : "border-border bg-muted/30 text-muted-foreground"
+                      )}
+                    >
+                      {rule.ok ? "✓" : "•"} {rule.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUser(null);
+                    setEditPassword("");
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-border text-xs hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUserEdit}
+                  className="px-4 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                >
+                  {savingUserEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Assign Subscription Plan Drawer */}
           {assigningUser && (
             <form
@@ -730,7 +960,17 @@ export function SuperAdminView() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            onClick={() => openEditUserDrawer(u)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-accent/40 text-accent hover:bg-accent/10 text-[10px]"
+                            title="Edit user name, email ID, password, or role"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
+                              setEditingUser(null);
                               setAssigningUser(u);
                               if (u.subscription?.plan_code) {
                                 setAssignPlanCode(u.subscription.plan_code);

@@ -40,6 +40,38 @@ class AdminUserCreateRequest(BaseModel):
         return cleaned
 
 
+class AdminUserUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    email: str | None = Field(default=None, min_length=5, max_length=254)
+    new_password: str | None = Field(default=None, min_length=10, max_length=128)
+    role: Literal["subscriber", "admin", "super_admin"] | None = None
+    country_code: Literal["IN", "US", "GB", "SG", "AE", "CA", "AU", "OTHER"] | None = None
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_email(value)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        return validate_password_strength(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def check_full_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+
 class AdminAssignSubscriptionRequest(BaseModel):
     plan_code: str = Field(..., min_length=2, max_length=64)
     duration_days: int = Field(default=30, ge=1, le=3650)

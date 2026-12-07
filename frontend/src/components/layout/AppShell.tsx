@@ -209,13 +209,13 @@ export function AppShell({
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/moneywell-logo.jpg"
-              alt="MoneyWell Investments"
+              alt="MoneyWell AI Dashboard"
               className="h-10 w-10 rounded-full object-cover shrink-0 shadow-sm ring-1 ring-amber-500/40"
             />
             <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight truncate">MoneyWell</div>
+              <div className="text-sm font-bold tracking-tight truncate">MoneyWell AI</div>
               <div className="text-[10px] uppercase tracking-wider text-accent font-medium truncate">
-                Investments • {ENABLE_US_MARKET ? "Multi-Market" : "NSE/BSE"}
+                Dashboard • {ENABLE_US_MARKET ? "Multi-Market" : "NSE/BSE"}
               </div>
             </div>
           </div>
@@ -297,10 +297,10 @@ export function AppShell({
               <div className="flex items-center gap-2.5">
                 <img
                   src="/moneywell-logo.jpg"
-                  alt="MoneyWell Investments"
+                  alt="MoneyWell AI Dashboard"
                   className="h-9 w-9 rounded-full object-cover shrink-0 ring-1 ring-amber-500/40"
                 />
-                <span className="text-sm font-bold tracking-tight">MoneyWell Investments</span>
+                <span className="text-sm font-bold tracking-tight">MoneyWell AI Dashboard</span>
               </div>
               <button
                 type="button"

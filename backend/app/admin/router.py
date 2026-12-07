@@ -23,6 +23,7 @@ from app.admin.schemas import (
     AdminUserListResponse,
     AdminUserStatusResponse,
     AdminUserStatusUpdateRequest,
+    AdminUserUpdateRequest,
     AuditLogResponse,
 )
 from app.authentication.dependencies import (
@@ -38,6 +39,7 @@ from app.core.audit import record_audit_event
 from app.core.config import get_settings
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
+from app.core.security import hash_password
 from app.notifications.service import notify_all_active_users_of_signals
 from app.realtime.ws_manager import WebSocketManager
 from app.signals.schemas import (
@@ -47,7 +49,7 @@ from app.signals.schemas import (
 )
 from app.signals.service import SignalsEngineHub, read_kill_switch, update_kill_switch
 from database.models.billing import Subscription, SubscriptionPlan
-from database.models.identity import AuditLog, Session, User
+from database.models.identity import AuditLog, Role, Session, User
 from domain.models import MarketCode
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -307,6 +309,116 @@ def admin_create_user(
         select(User).options(joinedload(User.role)).where(User.id == user.id)
     ).scalar_one()
     return _serialize_admin_user_item(loaded_user, None, sub)
+
+
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserListItemResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def admin_update_user(
+    user_id: uuid.UUID,
+    payload: AdminUserUpdateRequest,
+    request: Request,
+    auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+    redis_client: Any | None = Depends(get_redis),
+    ws_manager: WebSocketManager | None = Depends(get_ws_manager),
+) -> AdminUserListItemResponse:
+    """Update a user's full name, email address, password, role, or country code (audited)."""
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if target is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+
+    if target.role.code == "super_admin" and auth.role_code != "super_admin":
+        raise APIError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only Super Admins can edit Super Admin accounts.",
+        )
+    if payload.role in {"admin", "super_admin"} and auth.role_code != "super_admin":
+        raise APIError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only Super Admins can assign Admin or Super Admin roles.",
+        )
+
+    changed_fields: list[str] = []
+    if payload.full_name is not None and payload.full_name != target.full_name:
+        target.full_name = payload.full_name
+        changed_fields.append("full_name")
+
+    if payload.email is not None and payload.email != target.email.lower():
+        conflict = db.execute(
+            select(User).where(func.lower(User.email) == payload.email, User.id != target.id)
+        ).scalar_one_or_none()
+        if conflict is not None:
+            raise APIError(
+                status_code=409,
+                code="CONFLICT",
+                message="An account with this email address already exists.",
+            )
+        target.email = payload.email
+        changed_fields.append("email")
+
+    if payload.country_code is not None and payload.country_code != target.country_code:
+        target.country_code = payload.country_code
+        changed_fields.append("country_code")
+
+    if payload.role is not None and payload.role != target.role.code:
+        role_row = db.execute(select(Role).where(Role.code == payload.role)).scalar_one_or_none()
+        if role_row is None:
+            raise APIError(status_code=404, code="NOT_FOUND", message=f"Role '{payload.role}' not found.")
+        target.role_id = role_row.id
+        target.role = role_row
+        changed_fields.append("role")
+
+    password_updated = False
+    if payload.new_password:
+        target.password_hash = hash_password(payload.new_password)
+        changed_fields.append("password")
+        password_updated = True
+
+    if changed_fields:
+        record_audit_event(
+            db,
+            actor_user_id=auth.user.id,
+            action="ADMIN_USER_UPDATED",
+            resource_type="user",
+            resource_id=str(target.id),
+            metadata={"fields": changed_fields, "target_email": target.email},
+            ip_address=extract_client_ip(request),
+        )
+        db.commit()
+        if password_updated and target.id != auth.user.id:
+            revoke_user_sessions(
+                db,
+                redis_client=redis_client,
+                ws_manager=ws_manager,
+                target_user_id=target.id,
+                actor_user_id=auth.user.id,
+                action="ADMIN_PASSWORD_RESET_REVOKE",
+                reason="Your password was updated by an administrator. Please sign in with your new password.",
+                revoked_by="admin",
+                ip_address=extract_client_ip(request),
+            )
+
+    loaded_user = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == target.id)
+    ).scalar_one()
+    active_sess = db.execute(
+        select(Session).where(Session.user_id == target.id, Session.status == "ACTIVE").limit(1)
+    ).scalar_one_or_none()
+    sub = db.execute(
+        select(Subscription)
+        .options(joinedload(Subscription.plan))
+        .where(Subscription.user_id == target.id)
+        .order_by(Subscription.updated_at.desc(), Subscription.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _serialize_admin_user_item(loaded_user, active_sess, sub)
 
 
 @router.post(
