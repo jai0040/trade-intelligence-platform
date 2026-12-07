@@ -156,3 +156,61 @@ def test_order_flow_closed_book_fallback_and_board_service() -> None:
     assert closed_res is not None
     assert closed_res["pressure_source"] == "SESSION_VOLUME_FLOW"
     assert closed_res["buy_pct"] > 50.0
+
+
+def test_flat_tick_with_bullish_candles_and_passive_ask_wall_does_not_flip_to_sell() -> None:
+    inst = _make_inst("HDFCBANK")
+    now = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+    bars = _make_bars(inst, now)
+    # Price barely -0.02% below prev_close, above VWAP, while passive sell depth wall sits above price
+    last_px = bars[-1].close
+    prev_px = (last_px * Decimal("1.0002")).quantize(Decimal("0.01"))
+    quote = QuoteSnapshot(
+        instrument_id=inst.instrument_id,
+        last_price=last_px,
+        prev_close=prev_px,
+        volume=3_000_000,
+        quote_timestamp_utc=now,
+        fetched_at_utc=now,
+        source_provider="angelone",
+        is_delayed=False,
+        delay_seconds=0,
+    )
+    res = evaluate_instrument_order_flow(
+        inst=inst,
+        quote=quote,
+        flow_meta={
+            "total_buy_qty": 320_000,
+            "total_sell_qty": 680_000,
+            "vwap": last_px - Decimal("3.00"),
+            "day_open": prev_px,
+            "day_high": last_px + Decimal("2.00"),
+            "day_low": last_px - Decimal("10.00"),
+        },
+        bars=bars,
+        is_market_open=True,
+    )
+    assert res is not None
+    assert res["bias"] == "BULL"
+    assert res["buildup_type"] != "SHORT BUILD-UP"
+    # Dampened against diverging bullish executed candle volume (not extreme 32%)
+    assert res["buy_pct"] > 45.0
+
+    # Quote-only fallback when cold bars are still warming in background
+    cold_res = evaluate_instrument_order_flow(
+        inst=inst,
+        quote=quote,
+        flow_meta={
+            "total_buy_qty": 600_000,
+            "total_sell_qty": 400_000,
+            "vwap": last_px - Decimal("2.00"),
+            "day_open": prev_px - Decimal("5.00"),
+            "day_high": last_px + Decimal("1.00"),
+            "day_low": prev_px - Decimal("6.00"),
+        },
+        bars=[],
+        is_market_open=True,
+    )
+    assert cold_res is not None
+    assert cold_res["bias"] == "BULL"
+    assert len(cold_res["sparkline"]) == 6

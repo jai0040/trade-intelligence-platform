@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -158,6 +159,61 @@ def _compute_pivots(bars: Sequence[OHLCVBar], last_price: Decimal, ob_low: Decim
     }
 
 
+def _build_quote_fallback_bars(
+    inst: Instrument,
+    quote: QuoteSnapshot,
+    flow_meta: dict[str, Any],
+) -> list[OHLCVBar]:
+    """Synthesize a clean 6-bar intraday anchor when historical bars are still warming in background."""
+    ltp = quote.last_price
+    prev_close = quote.prev_close if quote.prev_close > Decimal("0") else ltp
+    day_open = Decimal(str(flow_meta.get("day_open") or 0))
+    if day_open <= Decimal("0"):
+        day_open = prev_close
+    day_high = Decimal(str(flow_meta.get("day_high") or 0))
+    if day_high <= Decimal("0"):
+        day_high = max(day_open, ltp)
+    day_low = Decimal(str(flow_meta.get("day_low") or 0))
+    if day_low <= Decimal("0"):
+        day_low = min(day_open, ltp)
+    vwap = Decimal(str(flow_meta.get("vwap") or 0))
+    if vwap <= Decimal("0"):
+        vwap = (day_high + day_low + ltp) / Decimal("3")
+
+    mid = (day_open + vwap) / Decimal("2")
+    if ltp >= day_open:
+        waypoints = [prev_close, day_open, day_low, mid, vwap, ltp]
+    else:
+        waypoints = [prev_close, day_open, day_high, mid, vwap, ltp]
+
+    bar_vol = max(1, int(quote.volume // 6)) if quote.volume > 0 else 10_000
+    base_ts = quote.quote_timestamp_utc
+    bars_out: list[OHLCVBar] = []
+    for idx in range(6):
+        op = waypoints[idx - 1] if idx > 0 else prev_close
+        cl = waypoints[idx]
+        hi = max(op, cl, day_high if idx == 4 and ltp < day_open else cl)
+        lo = min(op, cl, day_low if idx == 2 and ltp >= day_open else cl)
+        bs = base_ts - timedelta(minutes=5 * (6 - idx))
+        bars_out.append(
+            OHLCVBar(
+                instrument_id=inst.instrument_id,
+                timeframe="5m",
+                bar_start_utc=bs,
+                bar_end_utc=bs + timedelta(minutes=5),
+                open=op,
+                high=hi,
+                low=lo,
+                close=cl,
+                volume=bar_vol,
+                is_complete=idx < 5,
+                source_provider=quote.source_provider,
+                fetched_at_utc=quote.fetched_at_utc,
+            )
+        )
+    return bars_out
+
+
 def evaluate_instrument_order_flow(
     *,
     inst: Instrument,
@@ -167,27 +223,46 @@ def evaluate_instrument_order_flow(
     is_market_open: bool = True,
 ) -> dict[str, Any] | None:
     """Build complete Buyer/Seller Flow, Order Block, Build-Up, and S/R profile for one instrument."""
-    if len(bars) < 6 or quote.last_price <= Decimal("0"):
+    if quote.last_price <= Decimal("0"):
         return None
+    has_real_bars = len(bars) >= 6
+    active_bars: Sequence[OHLCVBar] = bars if has_real_bars else _build_quote_fallback_bars(inst, quote, flow_meta)
 
     last_price = quote.last_price
-    prev_close = quote.prev_close if quote.prev_close > Decimal("0") else bars[-2].close
+    prev_close = quote.prev_close if quote.prev_close > Decimal("0") else active_bars[-2].close
     change = _q2(last_price - prev_close)
-    change_pct = _q2(((last_price - prev_close) / prev_close) * Decimal("100")) if prev_close > Decimal("0") else Decimal("0.00")
+    change_pct = (
+        _q2(((last_price - prev_close) / prev_close) * Decimal("100"))
+        if prev_close > Decimal("0")
+        else Decimal("0.00")
+    )
 
     vwap_raw = flow_meta.get("vwap") or Decimal("0")
-    vwap = _q2(vwap_raw) if vwap_raw > Decimal("0") else (_compute_session_vwap(bars) or _q2(last_price))
+    vwap = _q2(vwap_raw) if vwap_raw > Decimal("0") else (_compute_session_vwap(active_bars) or _q2(last_price))
 
     raw_buy = int(flow_meta.get("total_buy_qty") or 0)
     raw_sell = int(flow_meta.get("total_sell_qty") or 0)
-    # Only use exchange bid/ask totals during active market hours when both sides are populated;
-    # post-close / AMO leftovers often leave one side at 0 and distort flow to 100%/0%.
+    vol_buy_qty, vol_sell_qty = _compute_session_volume_pressure(active_bars)
+    vol_tot = max(1, vol_buy_qty + vol_sell_qty)
+    vol_buy_pct = (vol_buy_qty / vol_tot) * 100.0
+
+    # During active market hours, blend resting exchange bid/ask depth with executed candle volume flow
+    # so passive limit-ask/bid walls cannot spoof a stock violently on a single tick.
     if is_market_open and raw_buy > 0 and raw_sell > 0:
-        buy_qty = raw_buy
-        sell_qty = raw_sell
+        book_tot = max(1, raw_buy + raw_sell)
+        book_buy_pct = (raw_buy / book_tot) * 100.0
+        if has_real_bars:
+            diverges = abs(book_buy_pct - vol_buy_pct) >= 18.0
+            book_weight = 0.45 if diverges else 0.72
+            blended_buy_pct = (book_buy_pct * book_weight) + (vol_buy_pct * (1.0 - book_weight))
+            buy_qty = int(round(book_tot * (blended_buy_pct / 100.0)))
+            sell_qty = max(1, book_tot - buy_qty)
+        else:
+            buy_qty = raw_buy
+            sell_qty = raw_sell
         pressure_source = "LIVE_ORDER_BOOK"
     else:
-        buy_qty, sell_qty = _compute_session_volume_pressure(bars)
+        buy_qty, sell_qty = vol_buy_qty, vol_sell_qty
         pressure_source = "SESSION_VOLUME_FLOW"
 
     tot_qty = max(1, buy_qty + sell_qty)
@@ -197,24 +272,58 @@ def evaluate_instrument_order_flow(
 
     pct_f = float(change_pct)
     above_vwap = last_price >= vwap
+    vwap_gap_pct = (float(last_price - vwap) / max(1.0, float(vwap))) * 100.0
 
-    # Build-Up & Bias classification matching OrderBlock flow rules
-    if pct_f >= 0.0 and (buy_pct >= 51.0 or above_vwap):
-        buildup_type = "LONG BUILD-UP"
+    tail_start = active_bars[max(0, len(active_bars) - 6)].open
+    tail_move_pct = (
+        ((float(last_price) - float(tail_start)) / max(1.0, float(tail_start))) * 100.0
+    )
+
+    fut_chg = flow_meta.get("futures_pct_change")
+    fut_chg_f = float(fut_chg) if fut_chg is not None else pct_f
+
+    # Multi-factor bias with +-0.15% deadband so flat ticks (-0.02%) do not whiplash BULL <-> BEAR
+    dir_score = 0
+    if pct_f >= 0.15:
+        dir_score += 2
+    elif pct_f <= -0.15:
+        dir_score -= 2
+
+    if buy_pct >= 54.0:
+        dir_score += 2
+    elif buy_pct >= 51.0:
+        dir_score += 1
+    elif sell_pct >= 54.0:
+        dir_score -= 2
+    elif sell_pct >= 51.0:
+        dir_score -= 1
+
+    if vwap_gap_pct >= 0.08:
+        dir_score += 1
+    elif vwap_gap_pct <= -0.08:
+        dir_score -= 1
+
+    if tail_move_pct >= 0.05:
+        dir_score += 1
+    elif tail_move_pct <= -0.05:
+        dir_score -= 1
+
+    if dir_score > 0 or (dir_score == 0 and (pct_f >= 0.0 or buy_pct >= 50.0)):
         bias = "BULL"
-    elif pct_f < 0.0 and (sell_pct >= 51.0 or not above_vwap):
-        buildup_type = "SHORT BUILD-UP"
-        bias = "BEAR"
-    elif pct_f >= 0.0:
-        buildup_type = "SHORT COVERING"
-        bias = "BULL"
+        if pct_f >= 0.05 or (buy_pct >= 53.0 and fut_chg_f >= 0.0):
+            buildup_type = "LONG BUILD-UP"
+        else:
+            buildup_type = "SHORT COVERING"
     else:
-        buildup_type = "LONG UNWINDING"
         bias = "BEAR"
+        if pct_f <= -0.15 and sell_pct >= 53.0:
+            buildup_type = "SHORT BUILD-UP"
+        else:
+            buildup_type = "LONG UNWINDING"
 
-    atr_14 = compute_atr(bars, 14)
-    ob = _detect_order_block(bars, atr_14, bias)
-    pivots = _compute_pivots(bars, last_price, ob["ob_zone_low"], ob["ob_zone_high"], bias)
+    atr_14 = compute_atr(active_bars, 14)
+    ob = _detect_order_block(active_bars, atr_14, bias)
+    pivots = _compute_pivots(active_bars, last_price, ob["ob_zone_low"], ob["ob_zone_high"], bias)
 
     # Conviction score [0, 100] from imbalance strength, VWAP position, OB status, and R:R
     imbalance_pts = min(35.0, abs(buy_pct - 50.0) * 1.4)
@@ -224,7 +333,7 @@ def evaluate_instrument_order_flow(
     conviction = round(min(99.0, max(15.0, imbalance_pts + vwap_pts + ob_pts + rr_pts)), 1)
 
     # Normalized intraday price/volume curve (trailing 24 bars) for rich Divergence Flow visualization
-    tail_bars = bars[-24:] if len(bars) >= 24 else bars
+    tail_bars = active_bars[-24:] if len(active_bars) >= 24 else active_bars
     base_c = float(tail_bars[0].open) or float(last_price)
     flow_series: list[float] = []
     sparkline: list[float] = []

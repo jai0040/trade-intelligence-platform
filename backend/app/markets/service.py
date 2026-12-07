@@ -1243,7 +1243,48 @@ def _build_instrument_dossier(
 
 _ORDER_BLOCK_CACHE: dict[Any, tuple[float, dict[str, Any]]] = {}
 _ORDER_BLOCK_BARS_CACHE: dict[tuple[str, str, str], tuple[float, list[Any]]] = {}
+_ORDER_BLOCK_WARMING_KEYS: set[tuple[str, str]] = set()
 _ORDER_BLOCK_LOCK = threading.Lock()
+
+
+def _schedule_ob_bars_warmup(
+    *,
+    market_code: MarketCode,
+    timeframe: str,
+    provider: MarketDataProvider,
+    equities: list[Any],
+    start_utc: datetime,
+    now: datetime,
+) -> None:
+    """Warm uncached Order Block historical OHLCV bars quietly in background without blocking HTTP responses."""
+    warm_key = (market_code.value, timeframe)
+    with _ORDER_BLOCK_LOCK:
+        if warm_key in _ORDER_BLOCK_WARMING_KEYS:
+            return
+        _ORDER_BLOCK_WARMING_KEYS.add(warm_key)
+
+    def _run_warmup() -> None:
+        try:
+            for inst in equities:
+                bars_cache_key = (provider.provider_code, inst.instrument_id, timeframe)
+                ts_now = time.time()
+                with _ORDER_BLOCK_LOCK:
+                    existing = _ORDER_BLOCK_BARS_CACHE.get(bars_cache_key)
+                if existing and (ts_now - existing[0]) < 300.0 and existing[1]:
+                    continue
+                try:
+                    bars = provider.get_bars(inst, timeframe, start_utc, now)
+                except ProviderUnavailableError:
+                    continue
+                ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+                if ordered:
+                    with _ORDER_BLOCK_LOCK:
+                        _ORDER_BLOCK_BARS_CACHE[bars_cache_key] = (time.time(), ordered)
+        finally:
+            with _ORDER_BLOCK_LOCK:
+                _ORDER_BLOCK_WARMING_KEYS.discard(warm_key)
+
+    _SHARED_WORK_EXECUTOR.submit(_run_warmup)
 
 
 def fetch_market_order_blocks(
@@ -1270,6 +1311,7 @@ def fetch_market_order_blocks(
             provider=provider,
             monitor=monitor,
             now=now_utc,
+            sync_bars=True,
         )
 
     adapter = get_market_adapter(market_code)
@@ -1289,6 +1331,7 @@ def fetch_market_order_blocks(
             provider=provider,
             monitor=monitor,
             now=datetime.now(timezone.utc),
+            sync_bars=(provider.provider_code == "mock"),
         ),
     )
 
@@ -1300,6 +1343,7 @@ def _build_market_order_blocks(
     provider: MarketDataProvider,
     monitor: ProviderHealthMonitor,
     now: datetime,
+    sync_bars: bool = True,
 ) -> dict[str, Any]:
     from domain.models import AssetType
     from signal_engine.order_block import evaluate_instrument_order_flow
@@ -1338,6 +1382,7 @@ def _build_market_order_blocks(
     )
 
     evaluated: list[dict[str, Any]] = []
+    missing_for_warmup: list[Any] = []
     for inst in equities:
         q = quotes.get(inst.instrument_id)
         if q is None:
@@ -1345,17 +1390,26 @@ def _build_market_order_blocks(
         bars_cache_key = (provider.provider_code, inst.instrument_id, timeframe)
         with _ORDER_BLOCK_LOCK:
             cached_bars = _ORDER_BLOCK_BARS_CACHE.get(bars_cache_key)
-        if cached_bars and (now_ts - cached_bars[0]) < 180.0 and cached_bars[1]:
+        if cached_bars and (now_ts - cached_bars[0]) < 300.0 and cached_bars[1]:
             ordered = cached_bars[1]
-        else:
+        elif sync_bars:
             try:
                 bars = provider.get_bars(inst, timeframe, start_utc, now)
             except ProviderUnavailableError:
-                continue
+                bars = []
             ordered = sorted(bars, key=lambda b: b.bar_start_utc)
             if ordered:
                 with _ORDER_BLOCK_LOCK:
                     _ORDER_BLOCK_BARS_CACHE[bars_cache_key] = (now_ts, ordered)
+        else:
+            # Fast live path: reuse stale cached bars or provider's in-memory cache immediately and warm async
+            ordered = cached_bars[1] if (cached_bars and cached_bars[1]) else []
+            if not ordered and hasattr(provider, "_bars_cache"):
+                prov_cached = getattr(provider, "_bars_cache", {}).get((inst.instrument_id, timeframe))
+                if prov_cached and prov_cached[2]:
+                    ordered = sorted(prov_cached[2], key=lambda b: b.bar_start_utc)
+            missing_for_warmup.append(inst)
+
         row = evaluate_instrument_order_flow(
             inst=inst,
             quote=q,
@@ -1366,15 +1420,41 @@ def _build_market_order_blocks(
         if row is not None:
             evaluated.append(row)
 
+    if missing_for_warmup and not sync_bars:
+        _schedule_ob_bars_warmup(
+            market_code=market_code,
+            timeframe=timeframe,
+            provider=provider,
+            equities=missing_for_warmup,
+            start_utc=start_utc,
+            now=now,
+        )
+
     evaluated.sort(key=lambda r: (r["conviction_score"], abs(r["buy_pct"] - 50.0)), reverse=True)
     for idx, item in enumerate(evaluated, start=1):
         item["rank"] = idx
 
     total_buy = sum(int(i["total_buy_qty"]) for i in evaluated)
     total_sell = sum(int(i["total_sell_qty"]) for i in evaluated)
-    tot_all = max(1, total_buy + total_sell)
-    mkt_buy_pct = round((total_buy / tot_all) * 100.0, 1)
-    mkt_sell_pct = round(100.0 - mkt_buy_pct, 1)
+    tot_all = total_buy + total_sell
+    if tot_all > 0:
+        mkt_buy_pct = round((total_buy / tot_all) * 100.0, 1)
+        mkt_sell_pct = round(100.0 - mkt_buy_pct, 1)
+        sentiment = (
+            "STRONG BUYERS"
+            if mkt_buy_pct >= 58.0
+            else "BUYERS EDGE"
+            if mkt_buy_pct >= 52.0
+            else "STRONG SELLERS"
+            if mkt_sell_pct >= 58.0
+            else "SELLERS EDGE"
+            if mkt_sell_pct >= 52.0
+            else "BALANCED FLOW"
+        )
+    else:
+        mkt_buy_pct = 0.0
+        mkt_sell_pct = 0.0
+        sentiment = "NO FLOW DATA"
     bull_items = [i for i in evaluated if i["bias"] == "BULL"]
     bear_items = [i for i in evaluated if i["bias"] == "BEAR"]
 
@@ -1405,18 +1485,6 @@ def _build_market_order_blocks(
             }
         )
     sectors.sort(key=lambda s: s["net_imbalance_pct"], reverse=True)
-
-    sentiment = (
-        "STRONG BUYERS"
-        if mkt_buy_pct >= 58.0
-        else "BUYERS EDGE"
-        if mkt_buy_pct >= 52.0
-        else "STRONG SELLERS"
-        if mkt_sell_pct >= 58.0
-        else "SELLERS EDGE"
-        if mkt_sell_pct >= 52.0
-        else "BALANCED FLOW"
-    )
 
     payload = {
         "market_code": market_code.value,

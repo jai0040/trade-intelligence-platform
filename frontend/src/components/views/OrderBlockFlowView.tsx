@@ -452,11 +452,20 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                 {summary.bearish_count} Bearish • TOTAL SELLERS: {formatQtyCompact(summary.total_sell_qty)} ({summary.market_sell_pct}%)
               </span>
             </div>
-            <div className="h-2.5 w-full rounded-full overflow-hidden bg-red-500/30 flex border border-border/50">
-              <div
-                className="h-full bg-emerald-500 transition-all duration-300"
-                style={{ width: `${summary.market_buy_pct}%` }}
-              />
+            <div
+              className={cn(
+                "h-2.5 w-full rounded-full overflow-hidden flex border border-border/50",
+                summary.total_buy_qty + summary.total_sell_qty > 0
+                  ? "bg-red-500/30"
+                  : "bg-muted/60"
+              )}
+            >
+              {summary.total_buy_qty + summary.total_sell_qty > 0 && (
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${summary.market_buy_pct}%` }}
+                />
+              )}
             </div>
           </div>
         )}
