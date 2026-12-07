@@ -133,7 +133,7 @@ def update_my_profile(
     """Update only safe editable profile fields for the authenticated user."""
     user = auth.user
     changed_fields: list[str] = []
-    if payload.full_name is not None:
+    if payload.full_name is not None and payload.full_name != user.full_name:
         user.full_name = payload.full_name
         changed_fields.append("full_name")
     if payload.email is not None and payload.email != user.email.lower():
@@ -148,7 +148,7 @@ def update_my_profile(
             )
         user.email = payload.email
         changed_fields.append("email")
-    if payload.country_code is not None:
+    if payload.country_code is not None and payload.country_code != user.country_code:
         user.country_code = payload.country_code
         changed_fields.append("country_code")
 

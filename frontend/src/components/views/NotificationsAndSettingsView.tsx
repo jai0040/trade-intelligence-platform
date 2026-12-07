@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bell,
   BellRing,
@@ -690,6 +690,8 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [pwErr, setPwErr] = useState<string | null>(null);
   const [savingPw, setSavingPw] = useState(false);
+  const savingProfileLock = useRef(false);
+  const savingPwLock = useRef(false);
 
   useEffect(() => {
     setFullName(user.full_name);
@@ -698,34 +700,62 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingProfileLock.current) return;
     setSavedMsg(null);
     setProfileErr(null);
+
+    const nextName = fullName.trim();
+    const nextEmail = email.trim().toLowerCase();
+    const profileChanged =
+      nextName !== user.full_name || nextEmail !== user.email.toLowerCase();
+    const prefsChanged =
+      budgetInr !== (userPrefs?.default_budget_inr ?? "200000.00") ||
+      maxLossInr !== (userPrefs?.default_max_loss_inr ?? "2000.00") ||
+      budgetUsd !== (userPrefs?.default_budget_usd ?? "5000.00") ||
+      maxLossUsd !== (userPrefs?.default_max_loss_usd ?? "50.00");
+
+    if (!profileChanged && !prefsChanged) {
+      setSavedMsg("No changes detected.");
+      return;
+    }
+
+    savingProfileLock.current = true;
     setSavingProfile(true);
     try {
-      await updateUserProfile({ full_name: fullName.trim(), email: email.trim() });
-      await updateUserPreferences({
-        default_budget_inr: budgetInr,
-        default_max_loss_inr: maxLossInr,
-        default_budget_usd: budgetUsd,
-        default_max_loss_usd: maxLossUsd,
-      });
+      if (profileChanged) {
+        await updateUserProfile({
+          full_name: nextName !== user.full_name ? nextName : undefined,
+          email: nextEmail !== user.email.toLowerCase() ? nextEmail : undefined,
+        });
+      }
+      if (prefsChanged) {
+        await updateUserPreferences({
+          default_budget_inr: budgetInr,
+          default_max_loss_inr: maxLossInr,
+          default_budget_usd: budgetUsd,
+          default_max_loss_usd: maxLossUsd,
+        });
+      }
       await onRefresh();
-      setSavedMsg("Profile (Name & Email) and default risk sizing preferences saved.");
+      setSavedMsg("Account details saved cleanly.");
     } catch (err: unknown) {
       setProfileErr(err instanceof Error ? err.message : "Failed to save account profile");
     } finally {
+      savingProfileLock.current = false;
       setSavingProfile(false);
     }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPwLock.current) return;
     setPwMsg(null);
     setPwErr(null);
     if (newPassword !== confirmPassword) {
       setPwErr("New password and confirmation do not match.");
       return;
     }
+    savingPwLock.current = true;
     setSavingPw(true);
     try {
       const res = await changeUserPassword({
@@ -739,6 +769,7 @@ export function AccountSettingsView({ user, userPrefs, onRefresh }: AccountSetti
     } catch (err: unknown) {
       setPwErr(err instanceof Error ? err.message : "Failed to change password");
     } finally {
+      savingPwLock.current = false;
       setSavingPw(false);
     }
   };

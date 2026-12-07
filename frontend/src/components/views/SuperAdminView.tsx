@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertOctagon,
@@ -95,6 +95,9 @@ export function SuperAdminView() {
   const [editRole, setEditRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
   const [editCountry, setEditCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER">("IN");
   const [savingUserEdit, setSavingUserEdit] = useState(false);
+  const savingEditLock = useRef(false);
+  const savingCreateLock = useRef(false);
+  const savingPlanLock = useRef(false);
 
   // Plan creation form
   const [newPlanCode, setNewPlanCode] = useState("");
@@ -191,21 +194,33 @@ export function SuperAdminView() {
 
   const handleSaveUserEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingUser) return;
+    if (!editingUser || savingEditLock.current) return;
     setError(null);
     setMessage(null);
+
+    const nextName = editFullName.trim();
+    const nextEmail = editEmail.trim().toLowerCase();
+    const patch: Parameters<typeof updateAdminUser>[1] = {};
+    if (nextName !== editingUser.full_name) patch.full_name = nextName;
+    if (nextEmail !== editingUser.email.toLowerCase()) patch.email = nextEmail;
+    if (editPassword) patch.new_password = editPassword;
+    if (editRole !== editingUser.role) patch.role = editRole;
+    if (editCountry !== editingUser.country_code) patch.country_code = editCountry;
+
+    if (Object.keys(patch).length === 0) {
+      setMessage("No changes detected.");
+      setEditingUser(null);
+      return;
+    }
+
+    savingEditLock.current = true;
     setSavingUserEdit(true);
     try {
-      const updated = await updateAdminUser(editingUser.id, {
-        full_name: editFullName.trim(),
-        email: editEmail.trim(),
-        new_password: editPassword ? editPassword : undefined,
-        role: editRole,
-        country_code: editCountry,
-      });
+      const updated = await updateAdminUser(editingUser.id, patch);
+      setUsers((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
       setMessage(
         `Updated user ${updated.full_name} (${updated.email})${
-          editPassword ? " — password changed & active sessions reset" : ""
+          patch.new_password ? " — password changed & active sessions reset" : ""
         }.`
       );
       setEditingUser(null);
@@ -214,14 +229,17 @@ export function SuperAdminView() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to update user account");
     } finally {
+      savingEditLock.current = false;
       setSavingUserEdit(false);
     }
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingCreateLock.current) return;
     setError(null);
     setMessage(null);
+    savingCreateLock.current = true;
     setCreatingUser(true);
     try {
       const created = await createAdminUser({
@@ -246,15 +264,17 @@ export function SuperAdminView() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to create user account");
     } finally {
+      savingCreateLock.current = false;
       setCreatingUser(false);
     }
   };
 
   const handleAssignPlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assigningUser) return;
+    if (!assigningUser || savingPlanLock.current) return;
     setError(null);
     setMessage(null);
+    savingPlanLock.current = true;
     setAssignSubmitting(true);
     try {
       const updated = await assignAdminUserSubscription(assigningUser.id, {
@@ -270,6 +290,7 @@ export function SuperAdminView() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to assign subscription plan");
     } finally {
+      savingPlanLock.current = false;
       setAssignSubmitting(false);
     }
   };
