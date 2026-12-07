@@ -99,6 +99,19 @@ class AdminUserStatusResponse(BaseModel):
     revoked_sessions_count: int
 
 
+class AdminUserPasswordResponse(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    password: str | None = None
+    has_password: bool
+
+
+class AdminUserDeleteResponse(BaseModel):
+    user_id: uuid.UUID
+    deleted_email: str
+    message: str
+
+
 class AuditLogResponse(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID | None

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # Security
     secret_key: str = Field(default="dev-only-insecure-placeholder-replace-me")
     field_encryption_key: str = Field(default="")
+    require_admin_approval_on_register: bool | None = None
     session_cookie_name: str = "tip_session"
     session_cookie_secure: bool = False
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
@@ -111,6 +112,12 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def should_require_admin_approval(self) -> bool:
+        if self.require_admin_approval_on_register is not None:
+            return bool(self.require_admin_approval_on_register)
+        return self.app_env != "test"
 
 
 @lru_cache(maxsize=1)

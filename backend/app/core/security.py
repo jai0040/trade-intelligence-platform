@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import re
@@ -164,3 +165,38 @@ def constant_time_equals(left: str | None, right: str | None) -> bool:
     if not left or not right:
         return False
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+def _get_vault_fernet(*, secret_key: str, field_encryption_key: str = "") -> Any:
+    """Return a Fernet instance seeded cleanly from FIELD_ENCRYPTION_KEY or derived from SECRET_KEY."""
+    from cryptography.fernet import Fernet
+
+    raw_fek = (field_encryption_key or "").strip()
+    if raw_fek and "REPLACE_WITH" not in raw_fek:
+        try:
+            return Fernet(raw_fek.encode("utf-8"))
+        except Exception:
+            pass
+    digest = hashlib.sha256(f"{secret_key}:moneywell-pw-vault".encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_recovery_password(
+    plain_password: str, *, secret_key: str, field_encryption_key: str = ""
+) -> str:
+    """Encrypt a password using Fernet for audited Super Admin recovery viewing."""
+    fernet = _get_vault_fernet(secret_key=secret_key, field_encryption_key=field_encryption_key)
+    return fernet.encrypt(plain_password.encode("utf-8")).decode("ascii")
+
+
+def decrypt_recovery_password(
+    ciphertext: str, *, secret_key: str, field_encryption_key: str = ""
+) -> str | None:
+    """Decrypt an admin recovery password ciphertext; returns None if unreadable."""
+    if not ciphertext:
+        return None
+    try:
+        fernet = _get_vault_fernet(secret_key=secret_key, field_encryption_key=field_encryption_key)
+        return fernet.decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None

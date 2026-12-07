@@ -2,13 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, UserPlus } from "lucide-react";
 import { ApiRequestError, registerAccount } from "@/lib/api";
 import { MoneyWellMotionLayer } from "@/components/layout/MoneyWellMotionLayer";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [countryCode, setCountryCode] = useState("IN");
@@ -29,7 +27,6 @@ export default function RegisterPage() {
         country_code: countryCode,
       });
       setCreated(true);
-      setTimeout(() => router.push("/login"), 1200);
     } catch (err: unknown) {
       if (err instanceof ApiRequestError) {
         setError(err.message);
@@ -58,9 +55,20 @@ export default function RegisterPage() {
         </div>
 
         {created && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-300">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>Account created! Redirecting to sign in...</span>
+          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-xs text-emerald-200 space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-emerald-300 text-sm">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Account Created — Pending Super Admin Approval</span>
+            </div>
+            <p className="text-emerald-200/90 leading-relaxed">
+              Your registration is complete. A Super Admin must approve your account before you can sign in and access MoneyWell AI Dashboard.
+            </p>
+            <Link
+              href="/login"
+              className="inline-block px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+            >
+              Go to Sign In →
+            </Link>
           </div>
         )}
 

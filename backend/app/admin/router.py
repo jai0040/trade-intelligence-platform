@@ -8,7 +8,7 @@ from typing import Any
 
 from decimal import Decimal
 from fastapi import APIRouter, Body, Depends, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession, joinedload
 
 from app.admin.schemas import (
@@ -19,8 +19,10 @@ from app.admin.schemas import (
     AdminRevokeSessionRequest,
     AdminRevokeSessionResponse,
     AdminUserCreateRequest,
+    AdminUserDeleteResponse,
     AdminUserListItemResponse,
     AdminUserListResponse,
+    AdminUserPasswordResponse,
     AdminUserStatusResponse,
     AdminUserStatusUpdateRequest,
     AdminUserUpdateRequest,
@@ -28,15 +30,22 @@ from app.admin.schemas import (
 )
 from app.authentication.dependencies import (
     AuthContext,
+    get_app_settings,
     get_db,
     get_redis,
     get_ws_manager,
     require_csrf,
     require_roles,
 )
-from app.authentication.service import create_user_with_workspace, revoke_user_sessions
+from app.authentication.service import (
+    create_user_with_workspace,
+    pw_vault_setting_key,
+    read_user_recovery_password,
+    revoke_user_sessions,
+    store_user_recovery_password,
+)
 from app.core.audit import record_audit_event
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
 from app.core.security import hash_password
@@ -48,8 +57,18 @@ from app.signals.schemas import (
     ManualWorkflowTriggerRequest,
 )
 from app.signals.service import SignalsEngineHub, read_kill_switch, update_kill_switch
-from database.models.billing import Subscription, SubscriptionPlan
-from database.models.identity import AuditLog, Role, Session, User
+from database.models.billing import Payment, Subscription, SubscriptionPlan
+from database.models.identity import AuditLog, PasswordResetToken, Role, Session, User
+from database.models.signals import SystemSetting
+from database.models.workspace import (
+    Alert,
+    Notification,
+    NotificationPreference,
+    UserPreference,
+    UserTradingJournal,
+    Watchlist,
+    WatchlistItem,
+)
 from domain.models import MarketCode
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -258,6 +277,7 @@ def admin_create_user(
     request: Request,
     auth: AuthContext = Depends(ADMIN_ONLY),
     db: DbSession = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> AdminUserListItemResponse:
     """Create a user account directly from the Admin control plane (optionally with an active plan)."""
     if payload.role in {"admin", "super_admin"} and auth.role_code != "super_admin":
@@ -279,6 +299,7 @@ def admin_create_user(
         audit_action="ADMIN_USER_CREATED",
         ip_address=extract_client_ip(request),
         commit=False,
+        settings=settings,
     )
 
     sub: Subscription | None = None
@@ -324,6 +345,7 @@ def admin_update_user(
     db: DbSession = Depends(get_db),
     redis_client: Any | None = Depends(get_redis),
     ws_manager: WebSocketManager | None = Depends(get_ws_manager),
+    settings: Settings = Depends(get_app_settings),
 ) -> AdminUserListItemResponse:
     """Update a user's full name, email address, password, role, or country code (audited)."""
     target = db.execute(
@@ -378,6 +400,12 @@ def admin_update_user(
     password_updated = False
     if payload.new_password:
         target.password_hash = hash_password(payload.new_password)
+        store_user_recovery_password(
+            db,
+            user_id=target.id,
+            plain_password=payload.new_password,
+            settings=settings,
+        )
         changed_fields.append("password")
         password_updated = True
 
@@ -621,6 +649,140 @@ def admin_update_user_status(
         user_id=target.id,
         is_active=target.is_active,
         revoked_sessions_count=revoked_count,
+    )
+
+
+@router.get("/users/{user_id}/password", response_model=AdminUserPasswordResponse)
+def admin_get_user_recovery_password(
+    user_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> AdminUserPasswordResponse:
+    """Decrypt stored Fernet recovery password for an admin/super_admin (audited)."""
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if target is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+
+    if target.role.code == "super_admin" and auth.role_code != "super_admin":
+        raise APIError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only Super Admins can view Super Admin account credentials.",
+        )
+
+    recovered = read_user_recovery_password(db, user_id=target.id, settings=settings)
+    record_audit_event(
+        db,
+        actor_user_id=auth.user.id,
+        action="ADMIN_VIEWED_USER_PASSWORD",
+        resource_type="user",
+        resource_id=str(target.id),
+        metadata={"target_email": target.email, "has_password": recovered is not None},
+        ip_address=extract_client_ip(request),
+    )
+    db.commit()
+    return AdminUserPasswordResponse(
+        user_id=target.id,
+        email=target.email,
+        password=recovered,
+        has_password=recovered is not None,
+    )
+
+
+@router.delete(
+    "/users/{user_id}",
+    response_model=AdminUserDeleteResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def admin_delete_user(
+    user_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+    redis_client: Any | None = Depends(get_redis),
+    ws_manager: WebSocketManager | None = Depends(get_ws_manager),
+) -> AdminUserDeleteResponse:
+    """Permanently delete a non-self user account and clean up all dependent tenant data."""
+    if user_id == auth.user.id:
+        raise APIError(
+            status_code=400,
+            code="CANNOT_DELETE_SELF",
+            message="Administrators cannot delete their own signed-in account.",
+        )
+
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if target is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+
+    if target.role.code in {"admin", "super_admin"} and auth.role_code != "super_admin":
+        raise APIError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only Super Admins can delete Admin or Super Admin accounts.",
+        )
+
+    deleted_email = target.email
+    deleted_role = target.role.code
+    revoke_user_sessions(
+        db,
+        redis_client=redis_client,
+        ws_manager=ws_manager,
+        target_user_id=target.id,
+        actor_user_id=auth.user.id,
+        action="ADMIN_DELETE_SESSION_REVOKED",
+        reason="Your account has been removed by an administrator.",
+        revoked_by="admin",
+        ip_address=extract_client_ip(request),
+    )
+
+    # Clear dependent records in FK dependency order
+    db.execute(delete(Payment).where(Payment.user_id == target.id))
+    db.execute(delete(Subscription).where(Subscription.user_id == target.id))
+    watchlist_ids = list(
+        db.execute(select(Watchlist.id).where(Watchlist.user_id == target.id)).scalars().all()
+    )
+    if watchlist_ids:
+        db.execute(delete(WatchlistItem).where(WatchlistItem.watchlist_id.in_(watchlist_ids)))
+    db.execute(delete(Watchlist).where(Watchlist.user_id == target.id))
+    db.execute(delete(UserPreference).where(UserPreference.user_id == target.id))
+    db.execute(delete(NotificationPreference).where(NotificationPreference.user_id == target.id))
+    db.execute(delete(UserTradingJournal).where(UserTradingJournal.user_id == target.id))
+    db.execute(delete(Alert).where(Alert.user_id == target.id))
+    db.execute(delete(Notification).where(Notification.user_id == target.id))
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == target.id))
+    db.execute(delete(Session).where(Session.user_id == target.id))
+    db.execute(delete(SystemSetting).where(SystemSetting.key == pw_vault_setting_key(target.id)))
+
+    db.execute(update(AuditLog).where(AuditLog.actor_user_id == target.id).values(actor_user_id=None))
+    db.execute(
+        update(Session).where(Session.revoked_by_user_id == target.id).values(revoked_by_user_id=None)
+    )
+    db.execute(
+        update(SystemSetting).where(SystemSetting.updated_by_user_id == target.id).values(updated_by_user_id=None)
+    )
+
+    db.delete(target)
+    record_audit_event(
+        db,
+        actor_user_id=auth.user.id,
+        action="ADMIN_USER_DELETED",
+        resource_type="user",
+        resource_id=str(user_id),
+        metadata={"deleted_email": deleted_email, "deleted_role": deleted_role},
+        ip_address=extract_client_ip(request),
+    )
+    db.commit()
+
+    return AdminUserDeleteResponse(
+        user_id=user_id,
+        deleted_email=deleted_email,
+        message=f"User {deleted_email} permanently deleted.",
     )
 
 

@@ -20,7 +20,9 @@ from app.core.redis import (
     set_active_session_cache,
 )
 from app.core.security import (
+    decrypt_recovery_password,
     dummy_password_verify,
+    encrypt_recovery_password,
     generate_opaque_token,
     hash_password,
     hash_token,
@@ -30,6 +32,7 @@ from app.core.security import (
 )
 from app.realtime.ws_manager import WebSocketManager
 from database.models.identity import PasswordResetToken, Role, Session, User
+from database.models.signals import SystemSetting
 from database.models.workspace import NotificationPreference, UserPreference, Watchlist
 
 
@@ -56,6 +59,65 @@ class LoginResult:
     evicted_session_ids: list[str]
 
 
+def pw_vault_setting_key(user_id: uuid.UUID | str) -> str:
+    return f"pw_vault:{user_id}"
+
+
+def store_user_recovery_password(
+    db: DbSession,
+    *,
+    user_id: uuid.UUID | str,
+    plain_password: str,
+    settings: Settings | None = None,
+) -> None:
+    """Persist Fernet-encrypted password copy in system_settings for audited Super Admin recovery."""
+    if not plain_password:
+        return
+    cfg = settings
+    if cfg is None:
+        from app.core.config import get_settings
+
+        cfg = get_settings()
+    cipher = encrypt_recovery_password(
+        plain_password,
+        secret_key=cfg.secret_key,
+        field_encryption_key=cfg.field_encryption_key,
+    )
+    key = pw_vault_setting_key(user_id)
+    row = db.execute(select(SystemSetting).where(SystemSetting.key == key)).scalar_one_or_none()
+    payload = {"enc": cipher, "updated_at_utc": _utc_now().isoformat()}
+    if row is None:
+        db.add(SystemSetting(key=key, value=payload))
+    else:
+        row.value = payload
+
+
+def read_user_recovery_password(
+    db: DbSession,
+    *,
+    user_id: uuid.UUID | str,
+    settings: Settings | None = None,
+) -> str | None:
+    """Decrypt stored recovery password if available for Super Admin recovery."""
+    cfg = settings
+    if cfg is None:
+        from app.core.config import get_settings
+
+        cfg = get_settings()
+    key = pw_vault_setting_key(user_id)
+    row = db.execute(select(SystemSetting).where(SystemSetting.key == key)).scalar_one_or_none()
+    if row is None or not isinstance(row.value, dict):
+        return None
+    enc = row.value.get("enc")
+    if not isinstance(enc, str) or not enc:
+        return None
+    return decrypt_recovery_password(
+        enc,
+        secret_key=cfg.secret_key,
+        field_encryption_key=cfg.field_encryption_key,
+    )
+
+
 def create_user_with_workspace(
     db: DbSession,
     *,
@@ -64,11 +126,13 @@ def create_user_with_workspace(
     full_name: str,
     country_code: str = "IN",
     role_code: str = "subscriber",
+    is_active: bool = True,
     is_email_verified: bool = False,
     actor_user_id: uuid.UUID | None = None,
     audit_action: str = "USER_REGISTERED",
     ip_address: str | None = None,
     commit: bool = True,
+    settings: Settings | None = None,
 ) -> User:
     """Create a user with Argon2id password, isolated preferences, watchlist, and audit entry."""
     canonical_email = normalize_email(email)
@@ -102,12 +166,14 @@ def create_user_with_workspace(
         password_hash=hash_password(password),
         full_name=full_name.strip(),
         country_code=cc,
-        is_active=True,
+        is_active=is_active,
         is_email_verified=is_email_verified,
         session_version=1,
     )
     db.add(user)
     db.flush()
+
+    store_user_recovery_password(db, user_id=user.id, plain_password=password, settings=settings)
 
     db.add(
         UserPreference(
@@ -149,7 +215,9 @@ def register_user(
     password: str,
     full_name: str,
     country_code: str = "IN",
+    is_active: bool = True,
     ip_address: str | None = None,
+    settings: Settings | None = None,
 ) -> User:
     """Register a new subscriber with Argon2id password and isolated default workspace."""
     return create_user_with_workspace(
@@ -159,10 +227,12 @@ def register_user(
         full_name=full_name,
         country_code=country_code,
         role_code="subscriber",
+        is_active=is_active,
         is_email_verified=False,
         audit_action="USER_REGISTERED",
         ip_address=ip_address,
         commit=True,
+        settings=settings,
     )
 
 
@@ -234,7 +304,7 @@ def authenticate_and_create_session(
         raise APIError(
             status_code=403,
             code="ACCOUNT_INACTIVE",
-            message="Your account has been deactivated. Contact support or an administrator.",
+            message="Your account is pending Super Admin approval or has been deactivated. Contact an administrator to approve access.",
         )
 
     if password_needs_rehash(user.password_hash):
@@ -576,6 +646,7 @@ def confirm_password_reset(
     raw_token: str,
     new_password: str,
     ip_address: str | None = None,
+    settings: Settings | None = None,
 ) -> None:
     """Validate one-time reset token, update Argon2id password, and revoke all sessions."""
     token_digest = hash_token(raw_token)
@@ -604,6 +675,7 @@ def confirm_password_reset(
         )
 
     user.password_hash = hash_password(new_password)
+    store_user_recovery_password(db, user_id=user.id, plain_password=new_password, settings=settings)
     reset_row.used_at = now
     db.flush()
 

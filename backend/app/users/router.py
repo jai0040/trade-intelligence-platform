@@ -13,12 +13,15 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.authentication.dependencies import (
     AuthContext,
+    get_app_settings,
     get_current_auth,
     get_db,
     require_csrf,
 )
 from app.authentication.schemas import MessageResponse, UserProfileResponse
+from app.authentication.service import store_user_recovery_password
 from app.core.audit import record_audit_event
+from app.core.config import Settings
 from app.core.errors import APIError
 from app.core.rate_limit import extract_client_ip
 from app.core.security import hash_password, verify_password
@@ -189,6 +192,7 @@ def change_my_password(
     request: Request,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> MessageResponse:
     """Verify current password and update password hash for the authenticated user."""
     user = auth.user
@@ -206,6 +210,12 @@ def change_my_password(
         )
 
     user.password_hash = hash_password(payload.new_password)
+    store_user_recovery_password(
+        db,
+        user_id=user.id,
+        plain_password=payload.new_password,
+        settings=settings,
+    )
     record_audit_event(
         db,
         actor_user_id=user.id,

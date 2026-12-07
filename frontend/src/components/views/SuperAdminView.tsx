@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Database,
   DollarSign,
@@ -21,6 +22,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -32,9 +34,11 @@ import {
   assignAdminUserSubscription,
   createAdminPlan,
   createAdminUser,
+  deleteAdminUser,
   fetchAdminAuditLogs,
   fetchAdminOverview,
   fetchAdminProviderStatus,
+  fetchAdminUserPassword,
   fetchAdminUsers,
   fetchAdminWorkflows,
   fetchSubscriptionPlans,
@@ -92,12 +96,20 @@ export function SuperAdminView() {
   const [editEmail, setEditEmail] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [showEditPassword, setShowEditPassword] = useState(false);
+  const [recoveredPassword, setRecoveredPassword] = useState<string | null>(null);
+  const [loadingRecoveredPw, setLoadingRecoveredPw] = useState(false);
+  const [showRecoveredPw, setShowRecoveredPw] = useState(false);
+  const [copiedPw, setCopiedPw] = useState(false);
   const [editRole, setEditRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
   const [editCountry, setEditCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER">("IN");
   const [savingUserEdit, setSavingUserEdit] = useState(false);
+  const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "PENDING" | "ACTIVE">("ALL");
+  const [deletingUser, setDeletingUser] = useState<AdminUserItem | null>(null);
+  const [deletingSubmitting, setDeletingSubmitting] = useState(false);
   const savingEditLock = useRef(false);
   const savingCreateLock = useRef(false);
   const savingPlanLock = useRef(false);
+  const deletingUserLock = useRef(false);
 
   // Plan creation form
   const [newPlanCode, setNewPlanCode] = useState("");
@@ -167,11 +179,26 @@ export function SuperAdminView() {
 
   const openEditUserDrawer = (u: AdminUserItem) => {
     setAssigningUser(null);
+    setDeletingUser(null);
     setEditingUser(u);
     setEditFullName(u.full_name);
     setEditEmail(u.email);
     setEditPassword("");
     setShowEditPassword(false);
+    setRecoveredPassword(null);
+    setShowRecoveredPw(false);
+    setCopiedPw(false);
+    setLoadingRecoveredPw(true);
+    void fetchAdminUserPassword(u.id)
+      .then((res) => {
+        setRecoveredPassword(res.has_password ? res.password : null);
+      })
+      .catch(() => {
+        setRecoveredPassword(null);
+      })
+      .finally(() => {
+        setLoadingRecoveredPw(false);
+      });
     setEditRole(
       (u.role === "super_admin" || u.role === "admin" ? u.role : "subscriber") as
         | "subscriber"
@@ -190,6 +217,38 @@ export function SuperAdminView() {
         | "AU"
         | "OTHER"
     );
+  };
+
+  const handleCopyRecoveredPassword = async (textToCopy: string) => {
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedPw(true);
+      window.setTimeout(() => setCopiedPw(false), 1800);
+    } catch {
+      // Ignore clipboard failures on non-HTTPS origins
+    }
+  };
+
+  const handleDeleteUserConfirm = async () => {
+    if (!deletingUser || deletingUserLock.current) return;
+    setError(null);
+    setMessage(null);
+    deletingUserLock.current = true;
+    setDeletingSubmitting(true);
+    try {
+      const res = await deleteAdminUser(deletingUser.id);
+      setUsers((prev) => prev.filter((row) => row.id !== deletingUser.id));
+      if (editingUser?.id === deletingUser.id) setEditingUser(null);
+      if (assigningUser?.id === deletingUser.id) setAssigningUser(null);
+      setDeletingUser(null);
+      setMessage(res.message);
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete user");
+    } finally {
+      deletingUserLock.current = false;
+      setDeletingSubmitting(false);
+    }
   };
 
   const handleSaveUserEdit = async (e: React.FormEvent) => {
@@ -521,6 +580,29 @@ export function SuperAdminView() {
               <option value="admin">Admin</option>
               <option value="subscriber">Subscriber</option>
             </select>
+            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px] font-mono">
+              {(
+                [
+                  ["ALL", `All (${users.length})`],
+                  ["PENDING", `Pending Approval (${users.filter((u) => !u.is_active).length})`],
+                  ["ACTIVE", `Active (${users.filter((u) => u.is_active).length})`],
+                ] as const
+              ).map(([st, lbl]) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setUserStatusFilter(st)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition-colors",
+                    userStatusFilter === st
+                      ? "bg-accent/15 text-accent font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setShowCreateUser((v) => !v)}
@@ -850,6 +932,44 @@ export function SuperAdminView() {
                 </div>
               )}
 
+              <div className="rounded-lg border border-border bg-muted/25 p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-foreground flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-accent" />
+                    Current Saved Password (Admin Recovery)
+                  </span>
+                  {loadingRecoveredPw ? (
+                    <span className="text-[11px] font-mono text-muted-foreground">Decrypting...</span>
+                  ) : recoveredPassword ? (
+                    <div className="flex items-center gap-2 font-mono">
+                      <code className="px-2 py-0.5 rounded bg-background border border-border text-accent">
+                        {showRecoveredPw ? recoveredPassword : "•".repeat(Math.min(14, recoveredPassword.length))}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => setShowRecoveredPw((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-background hover:bg-muted text-[11px]"
+                      >
+                        {showRecoveredPw ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                        <span>{showRecoveredPw ? "Hide" : "Show"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyRecoveredPassword(recoveredPassword)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-accent/40 text-accent hover:bg-accent/10 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedPw ? "Copied!" : "Copy"}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-amber-400">
+                      Not stored yet (legacy account). Set &amp; save a New Password below to store &amp; share it.
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -870,6 +990,38 @@ export function SuperAdminView() {
                 </button>
               </div>
             </form>
+          )}
+
+          {/* Delete User Confirmation Drawer */}
+          {deletingUser && (
+            <div className="rounded-xl border border-red-500/50 bg-red-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <div className="font-semibold text-red-300 flex items-center gap-1.5">
+                  <Trash2 className="h-4 w-4" />
+                  Confirm Permanent Delete: {deletingUser.full_name} ({deletingUser.email})
+                </div>
+                <p className="text-[11px] text-red-200/80 mt-0.5">
+                  This permanently deletes the user account, sessions, watchlists, journal entries, and subscription history.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletingUser(null)}
+                  className="px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingSubmitting}
+                  onClick={() => void handleDeleteUserConfirm()}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-50"
+                >
+                  {deletingSubmitting ? "Deleting..." : "Delete Permanently"}
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Assign Subscription Plan Drawer */}
@@ -938,7 +1090,15 @@ export function SuperAdminView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {users.map((u) => (
+                  {users
+                    .filter((u) =>
+                      userStatusFilter === "PENDING"
+                        ? !u.is_active
+                        : userStatusFilter === "ACTIVE"
+                          ? u.is_active
+                          : true
+                    )
+                    .map((u) => (
                     <tr key={u.id} className="hover:bg-muted/30">
                       <td className="px-4 py-3">
                         <div className="font-semibold text-foreground font-sans">{u.full_name}</div>
@@ -948,11 +1108,13 @@ export function SuperAdminView() {
                       <td className="px-4 py-3">
                         <span
                           className={cn(
-                            "px-2 py-0.5 rounded text-[10px]",
-                            u.is_active ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"
+                            "px-2 py-0.5 rounded text-[10px] font-semibold",
+                            u.is_active
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
                           )}
                         >
-                          {u.is_active ? "ACTIVE" : "DISABLED"}
+                          {u.is_active ? "ACTIVE" : "PENDING APPROVAL"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -1020,11 +1182,24 @@ export function SuperAdminView() {
                             className={cn(
                               "px-2 py-1 rounded text-[10px] font-semibold",
                               u.is_active
-                                ? "bg-red-500/15 text-red-400 hover:bg-red-500/25"
-                                : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                                ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25"
+                                : "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/35"
                             )}
                           >
-                            {u.is_active ? "Deactivate" : "Activate"}
+                            {u.is_active ? "Deactivate" : "Approve"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingUser(null);
+                              setAssigningUser(null);
+                              setDeletingUser(u);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-500/35 text-red-400 hover:bg-red-500/15 text-[10px]"
+                            title="Delete user permanently"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Delete</span>
                           </button>
                         </div>
                       </td>

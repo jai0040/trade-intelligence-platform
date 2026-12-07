@@ -95,7 +95,9 @@ def register_endpoint(
         password=payload.password,
         full_name=payload.full_name,
         country_code=payload.country_code,
+        is_active=not settings.should_require_admin_approval,
         ip_address=client_ip,
+        settings=settings,
     )
     entitlement = get_user_entitlement(db, user_id=user.id, role_code="subscriber")
     return UserProfileResponse(
@@ -259,6 +261,7 @@ def password_reset_confirm_endpoint(
         raw_token=payload.token,
         new_password=payload.new_password,
         ip_address=client_ip,
+        settings=settings,
     )
     return MessageResponse(
         message="Password updated successfully. All active sessions have been signed out."

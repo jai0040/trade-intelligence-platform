@@ -1063,6 +1063,17 @@ export const updateAdminUser = (
     body: JSON.stringify(payload),
   });
 
+export const fetchAdminUserPassword = (userId: string) =>
+  apiFetch<{ user_id: string; email: string; password: string | null; has_password: boolean }>(
+    `/api/v1/admin/users/${userId}/password`
+  );
+
+export const deleteAdminUser = (userId: string) =>
+  apiFetch<{ user_id: string; deleted_email: string; message: string }>(
+    `/api/v1/admin/users/${userId}`,
+    { method: "DELETE" }
+  );
+
 export const assignAdminUserSubscription = (
   userId: string,
   payload: {
