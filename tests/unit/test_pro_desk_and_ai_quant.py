@@ -14,7 +14,13 @@ for p in (str(ROOT), str(ROOT / "backend"), str(ROOT / "trading-engine")):
 
 from adapters.india.adapter import IndiaMarketAdapter
 from app.core.config import Settings
-from app.markets.service import fetch_instrument_pro_analytics, run_instrument_backtest
+from app.markets.schemas import InstrumentSummaryResponse, MarketStatusResponse
+from app.markets.service import (
+    build_all_market_statuses,
+    fetch_instrument_pro_analytics,
+    run_instrument_backtest,
+    search_instruments,
+)
 from data_providers.freshness import ProviderHealthMonitor
 from data_providers.mock_provider import MockMarketDataProvider
 from domain.models import ExchangeCode, MarketCode
@@ -81,3 +87,38 @@ def test_pro_desk_analytics_and_backtester_on_mcx_gold() -> None:
         settings=settings,
     )
     assert bt_res["backtest"]["strategy"] == "rsi_momentum"
+
+
+def test_market_status_and_instrument_search_schemas_accept_nfo_mcx() -> None:
+    mock_in = MockMarketDataProvider()
+    mock_us = MockMarketDataProvider()
+    monitor = ProviderHealthMonitor()
+    settings = Settings()
+
+    statuses = build_all_market_statuses(
+        providers={MarketCode.IN: mock_in, MarketCode.US: mock_us},
+        monitor=monitor,
+        settings=settings,
+    )
+    validated_statuses = [MarketStatusResponse(**row) for row in statuses]
+    in_exchanges = {row.exchange_code for row in validated_statuses if row.market_code == "IN"}
+    assert {"NSE", "BSE", "NFO", "MCX"}.issubset(in_exchanges)
+
+    gold_hits = search_instruments("GOLD", market_filter="IN", providers={MarketCode.IN: mock_in, MarketCode.US: mock_us})
+    validated_hits = [
+        InstrumentSummaryResponse(
+            instrument_id=inst.instrument_id,
+            market_code=inst.market_code.value,
+            exchange_code=inst.exchange_code.value,
+            symbol=inst.symbol,
+            canonical_code=inst.canonical_code,
+            company_name=inst.company_name,
+            asset_type=inst.asset_type,
+            currency=inst.currency,
+            tick_size=inst.tick_size,
+            lot_size=inst.lot_size,
+            sector=inst.sector,
+        )
+        for inst in gold_hits
+    ]
+    assert any(hit.exchange_code == "MCX" and hit.symbol == "GOLD" for hit in validated_hits)

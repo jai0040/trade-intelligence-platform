@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 class PositionSizeRequest(BaseModel):
     market_code: Literal["IN", "US"]
-    exchange_code: Literal["NSE", "BSE", "NASDAQ", "NYSE"]
+    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "NASDAQ", "NYSE"]
     symbol: str = Field(..., min_length=1, max_length=24)
     signal_type: Literal["BUY", "SELL"] = "BUY"
     entry_price: Decimal = Field(..., gt=0)

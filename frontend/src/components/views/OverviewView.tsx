@@ -126,43 +126,49 @@ export function OverviewView({
               Exchange Session Status &amp; Feed Freshness
             </h2>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {scopedStatuses.map((ms) => (
-              <div
-                key={ms.exchange_code}
-                className="rounded-lg border border-border bg-card/45 backdrop-blur-sm p-3 space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-semibold">
-                    {ms.exchange_code} ({ms.market_code})
-                  </span>
-                  <span
-                    className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-mono",
-                      ms.is_open
-                        ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                        : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {ms.session_phase}
-                  </span>
+          {scopedStatuses.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-6 text-center">
+              Exchange session status &amp; feed freshness unavailable.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {scopedStatuses.map((ms) => (
+                <div
+                  key={ms.exchange_code}
+                  className="rounded-lg border border-border bg-card/45 backdrop-blur-sm p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono font-semibold">
+                      {ms.exchange_code} ({ms.market_code})
+                    </span>
+                    <span
+                      className={cn(
+                        "px-2 py-0.5 rounded-full text-[10px] font-mono",
+                        ms.is_open
+                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                          : "bg-muted text-muted-foreground"
+                      )}
+                    >
+                      {ms.session_phase}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-muted-foreground truncate">
+                    {ms.session_reason} • {ms.session_5m_bars} bars
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+                    <span>Feed: {ms.data_freshness.provider}</span>
+                    <span
+                      className={
+                        ms.data_freshness.is_stale ? "text-amber-400" : "text-emerald-400"
+                      }
+                    >
+                      {ms.data_freshness.status} ({ms.data_freshness.delay_seconds}s)
+                    </span>
+                  </div>
                 </div>
-                <div className="text-[11px] text-muted-foreground truncate">
-                  {ms.session_reason} • {ms.session_5m_bars} bars
-                </div>
-                <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-                  <span>Feed: {ms.data_freshness.provider}</span>
-                  <span
-                    className={
-                      ms.data_freshness.is_stale ? "text-amber-400" : "text-emerald-400"
-                    }
-                  >
-                    {ms.data_freshness.status} ({ms.data_freshness.delay_seconds}s)
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-border bg-card p-5 space-y-3">

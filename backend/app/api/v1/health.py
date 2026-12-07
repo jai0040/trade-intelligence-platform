@@ -48,7 +48,7 @@ def health_check(request: Request) -> dict[str, Any]:
         "markets": {
             "india": {
                 "code": "IN",
-                "exchanges": ["NSE", "BSE"],
+                "exchanges": ["NSE", "BSE", "NFO", "MCX"],
                 "currency": "INR",
                 "timezone": "Asia/Kolkata",
                 "provider": settings.market_data_provider_in,

@@ -94,7 +94,7 @@ export interface DataFreshness {
 
 export interface MarketStatusItem {
   market_code: "IN" | "US";
-  exchange_code: "NSE" | "BSE" | "NASDAQ" | "NYSE";
+  exchange_code: "NSE" | "BSE" | "NFO" | "MCX" | "NASDAQ" | "NYSE";
   is_open: boolean;
   session_phase: "PRE_OPEN" | "REGULAR" | "EARLY_CLOSE" | "CLOSED" | "HOLIDAY";
   timezone: string;
@@ -127,7 +127,7 @@ export interface IndexSnapshot {
 export interface InstrumentSummary {
   instrument_id: string;
   market_code: "IN" | "US";
-  exchange_code: "NSE" | "BSE" | "NASDAQ" | "NYSE";
+  exchange_code: "NSE" | "BSE" | "NFO" | "MCX" | "NASDAQ" | "NYSE";
   symbol: string;
   canonical_code: string;
   company_name: string;

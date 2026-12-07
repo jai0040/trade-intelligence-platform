@@ -20,7 +20,7 @@ class DataFreshnessResponse(BaseModel):
 
 class MarketStatusResponse(BaseModel):
     market_code: Literal["IN", "US"]
-    exchange_code: Literal["NSE", "BSE", "NASDAQ", "NYSE"]
+    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "NASDAQ", "NYSE"]
     is_open: bool
     session_phase: Literal["PRE_OPEN", "REGULAR", "EARLY_CLOSE", "CLOSED", "HOLIDAY"]
     timezone: str
@@ -34,7 +34,7 @@ class MarketStatusResponse(BaseModel):
 class IndexSnapshotResponse(BaseModel):
     instrument_id: str
     market_code: Literal["IN", "US"]
-    exchange_code: Literal["NSE", "BSE", "NASDAQ", "NYSE"]
+    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "NASDAQ", "NYSE"]
     symbol: str
     canonical_code: str
     company_name: str
@@ -53,7 +53,7 @@ class IndexSnapshotResponse(BaseModel):
 class InstrumentSummaryResponse(BaseModel):
     instrument_id: str
     market_code: Literal["IN", "US"]
-    exchange_code: Literal["NSE", "BSE", "NASDAQ", "NYSE"]
+    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "NASDAQ", "NYSE"]
     symbol: str
     canonical_code: str
     company_name: str
