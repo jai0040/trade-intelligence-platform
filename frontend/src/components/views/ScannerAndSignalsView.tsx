@@ -1,11 +1,30 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Filter, Search } from "lucide-react";
+import { Filter, Search, X } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import type { ScannerHit, TradingSignalItem } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
-import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
+import { MoneyWellMultiSelect, MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
+
+const STRATEGY_PRESETS: Array<{ value: string; label: string; matchers: string[] }> = [
+  { value: "ema_trend", label: "EMA Trend & Momentum", matchers: ["ema_trend"] },
+  { value: "orb_15m", label: "ORB 15m Breakout", matchers: ["orb_15m", "orb"] },
+  { value: "20d_breakout", label: "20D Breakout", matchers: ["20d_breakout", "breakout_20d"] },
+  { value: "reclaim_20sma", label: "Reclaim 20 SMA", matchers: ["reclaim_20sma", "reclaim_ma20"] },
+  { value: "bull_flag", label: "Bull Flag", matchers: ["bull_flag"] },
+  { value: "oversold", label: "Oversold / Bounce", matchers: ["oversold"] },
+];
+
+function matchesAnyStrategy(rawStrategy: string, selectedStrategies: string[]): boolean {
+  if (selectedStrategies.length === 0) return true;
+  const hay = rawStrategy.toLowerCase();
+  return selectedStrategies.some((sel) => {
+    const preset = STRATEGY_PRESETS.find((p) => p.value === sel);
+    const terms = preset ? preset.matchers : [sel];
+    return terms.some((term) => hay.includes(term.toLowerCase()));
+  });
+}
 
 interface ScannerAndSignalsViewProps {
   mode: "scanner" | "opportunities";
@@ -28,18 +47,38 @@ export function ScannerAndSignalsView({
 }: ScannerAndSignalsViewProps) {
   const [search, setSearch] = useState("");
   const [sideFilter, setSideFilter] = useState<"ALL" | "BUY" | "SELL" | "WATCH">("ALL");
-  const [strategyFilter, setStrategyFilter] = useState<string>("ALL");
+  const [selectedStrategies, setSelectedStrategies] = useState<string[]>([]);
   const [emaScreenerOnly, setEmaScreenerOnly] = useState(false);
   const [sortBy, setSortBy] = useState<"confidence" | "rr" | "symbol">("confidence");
   const [page, setPage] = useState(1);
   const pageSize = 10;
+
+  const strategyOptions = useMemo(() => {
+    const base = STRATEGY_PRESETS.map((p) => ({ value: p.value, label: p.label }));
+    const seen = new Set(STRATEGY_PRESETS.flatMap((p) => p.matchers.map((m) => m.toLowerCase())));
+    const extras: Array<{ value: string; label: string }> = [];
+    const registerRaw = (raw?: string) => {
+      if (!raw) return;
+      const lower = raw.toLowerCase();
+      for (const known of seen) {
+        if (lower.includes(known)) return;
+      }
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        extras.push({ value: lower, label: raw.replaceAll("_", " ") });
+      }
+    };
+    scannerHits.forEach((h) => registerRaw(h.setup_type));
+    signals.forEach((s) => registerRaw(s.strategy));
+    return [...base, ...extras];
+  }, [scannerHits, signals]);
 
   const filteredSignals = useMemo(() => {
     const q = search.trim().toUpperCase();
     const list = signals.filter((s) => {
       if (marketScope !== "ALL" && s.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && s.signal_type !== sideFilter) return false;
-      if (strategyFilter !== "ALL" && !s.strategy.toLowerCase().includes(strategyFilter.toLowerCase())) {
+      if (!matchesAnyStrategy(s.strategy, selectedStrategies)) {
         return false;
       }
       if (q && !s.symbol.toUpperCase().includes(q) && !s.company_name.toUpperCase().includes(q)) {
@@ -52,14 +91,14 @@ export function ScannerAndSignalsView({
       if (sortBy === "symbol") return a.symbol.localeCompare(b.symbol);
       return b.confidence_score - a.confidence_score;
     });
-  }, [signals, marketScope, sideFilter, strategyFilter, search, sortBy]);
+  }, [signals, marketScope, sideFilter, selectedStrategies, search, sortBy]);
 
   const filteredHits = useMemo(() => {
     const q = search.trim().toUpperCase();
     return scannerHits.filter((h) => {
       if (marketScope !== "ALL" && h.market_code !== marketScope) return false;
       if (sideFilter !== "ALL" && h.signal_bias !== sideFilter) return false;
-      if (strategyFilter !== "ALL" && !h.setup_type.toLowerCase().includes(strategyFilter.toLowerCase())) {
+      if (!matchesAnyStrategy(h.setup_type, selectedStrategies)) {
         return false;
       }
       if (emaScreenerOnly) {
@@ -74,7 +113,7 @@ export function ScannerAndSignalsView({
       }
       return true;
     });
-  }, [scannerHits, marketScope, sideFilter, strategyFilter, emaScreenerOnly, search]);
+  }, [scannerHits, marketScope, sideFilter, selectedStrategies, emaScreenerOnly, search]);
 
   const totalItems = mode === "scanner" ? filteredHits.length : filteredSignals.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -127,21 +166,16 @@ export function ScannerAndSignalsView({
             ))}
           </div>
 
-          <MoneyWellSelect
-            value={strategyFilter}
-            onChange={(val) => {
-              setStrategyFilter(val);
+          <MoneyWellMultiSelect
+            values={selectedStrategies}
+            onChange={(vals) => {
+              setSelectedStrategies(vals);
               setPage(1);
             }}
-            ariaLabel="Filter by strategy"
-            options={[
-              { value: "ALL", label: "Strategy: All Setups" },
-              { value: "ema_trend", label: "EMA Trend & Momentum" },
-              { value: "orb_15m", label: "ORB 15m Breakout" },
-              { value: "20d_breakout", label: "20D Breakout" },
-              { value: "reclaim_20sma", label: "Reclaim 20 SMA" },
-              { value: "bull_flag", label: "Bull Flag" },
-            ]}
+            allLabel="Strategy: All Setups"
+            multiLabelPrefix="Strategies"
+            ariaLabel="Filter by multiple strategies"
+            options={strategyOptions}
           />
 
           {mode === "scanner" && (
@@ -176,6 +210,40 @@ export function ScannerAndSignalsView({
           )}
         </div>
       </div>
+
+      {selectedStrategies.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground font-mono">Active strategies:</span>
+          {selectedStrategies.map((val) => {
+            const label = strategyOptions.find((o) => o.value === val)?.label ?? val;
+            return (
+              <button
+                key={val}
+                type="button"
+                onClick={() => {
+                  setSelectedStrategies((prev) => prev.filter((s) => s !== val));
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-accent/40 bg-accent/10 text-accent font-medium hover:bg-accent/20 transition-colors"
+                title={`Remove ${label}`}
+              >
+                <span>{label}</span>
+                <X className="h-3 w-3" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedStrategies([]);
+              setPage(1);
+            }}
+            className="text-muted-foreground hover:text-foreground underline ml-1"
+          >
+            Clear all
+          </button>
+        </div>
+      )}
 
       <div className="rounded-xl border border-border bg-card overflow-hidden">
         <div className="overflow-x-auto">
