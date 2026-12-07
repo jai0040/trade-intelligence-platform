@@ -323,6 +323,7 @@ class MockMarketDataProvider(MarketDataProvider):
         self.outage_reason = outage_reason
         self.simulated_delay_seconds = max(0, simulated_delay_seconds)
         self._instruments: dict[str, Instrument] = {}
+        self._extra_instruments: dict[str, Instrument] = {}
         self._specs_by_id: dict[str, dict[str, Any]] = {}
 
         for spec in _FIXTURE_SPECS:
@@ -356,6 +357,86 @@ class MockMarketDataProvider(MarketDataProvider):
             self._instruments[inst_id] = inst
             self._specs_by_id[inst_id] = spec
 
+        for f_spec in (
+            {
+                "id": "in_mcx_gold",
+                "exchange": ExchangeCode.MCX,
+                "symbol": "GOLD",
+                "name": "GOLD MCX Futures (Active)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "MCX Commodities",
+                "base_price": Decimal("76850.00"),
+                "tick": Decimal("1.00"),
+                "pattern": "breakout",
+                "base_vol": 95_000,
+            },
+            {
+                "id": "in_mcx_crudeoil",
+                "exchange": ExchangeCode.MCX,
+                "symbol": "CRUDEOIL",
+                "name": "CRUDEOIL MCX Futures (Active)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "MCX Commodities",
+                "base_price": Decimal("7751.00"),
+                "tick": Decimal("1.00"),
+                "pattern": "reclaim",
+                "base_vol": 140_000,
+            },
+            {
+                "id": "in_mcx_silver",
+                "exchange": ExchangeCode.MCX,
+                "symbol": "SILVER",
+                "name": "SILVER MCX Futures (Active)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "MCX Commodities",
+                "base_price": Decimal("91240.00"),
+                "tick": Decimal("1.00"),
+                "pattern": "bull_flag",
+                "base_vol": 65_000,
+            },
+            {
+                "id": "in_nfo_nifty",
+                "exchange": ExchangeCode.NFO,
+                "symbol": "NIFTYFUT",
+                "name": "NIFTY Index Futures (Active)",
+                "asset_type": AssetType.FUTURES.value,
+                "sector": "Index Futures",
+                "base_price": Decimal("25992.00"),
+                "tick": Decimal("0.05"),
+                "pattern": "breakout",
+                "base_vol": 420_000,
+            },
+            {
+                "id": "in_nfo_banknifty",
+                "exchange": ExchangeCode.NFO,
+                "symbol": "BANKNIFTYFUT",
+                "name": "BANKNIFTY Index Futures (Active)",
+                "asset_type": AssetType.FUTURES.value,
+                "sector": "Index Futures",
+                "base_price": Decimal("53420.00"),
+                "tick": Decimal("0.05"),
+                "pattern": "reclaim",
+                "base_vol": 280_000,
+            },
+        ):
+            f_canonical = f"{f_spec['exchange'].value}:{f_spec['symbol']}"
+            f_inst = Instrument(
+                instrument_id=str(f_spec["id"]),
+                market_code=MarketCode.IN,
+                exchange_code=f_spec["exchange"],
+                symbol=str(f_spec["symbol"]),
+                canonical_code=f_canonical,
+                company_name=str(f_spec["name"]),
+                asset_type=str(f_spec["asset_type"]),
+                currency="INR",
+                tick_size=Decimal(str(f_spec["tick"])),
+                lot_size=1,
+                sector=str(f_spec["sector"]),
+                provider_symbols={"mock": f_canonical},
+            )
+            self._extra_instruments[f_inst.instrument_id] = f_inst
+            self._specs_by_id[f_inst.instrument_id] = f_spec
+
     def _check_outage(self) -> None:
         if self.simulate_outage:
             raise ProviderUnavailableError(self.provider_code, self.outage_reason)
@@ -368,6 +449,31 @@ class MockMarketDataProvider(MarketDataProvider):
 
     def get_instrument_by_code(self, canonical_code: str) -> Instrument | None:
         return self._instruments.get(_det_id(canonical_code.upper()))
+
+    def resolve_instrument(self, identifier: str) -> Instrument | None:
+        lower = identifier.strip().lower()
+        upper = identifier.strip().upper()
+        for inst in list(self._instruments.values()) + list(self._extra_instruments.values()):
+            if (
+                inst.instrument_id == lower
+                or inst.canonical_code.upper() == upper
+                or inst.symbol.upper() == upper
+            ):
+                return inst
+        return None
+
+    def search_catalog(self, query: str, limit: int = 25) -> list[Instrument]:
+        needle = query.strip().upper()
+        out: list[Instrument] = []
+        for inst in list(self._extra_instruments.values()) + list(self._instruments.values()):
+            if (
+                not needle
+                or needle in inst.symbol.upper()
+                or needle in inst.canonical_code.upper()
+                or needle in inst.company_name.upper()
+            ):
+                out.append(inst)
+        return out[:limit]
 
     def get_quotes(
         self, instruments: list[Instrument], *, as_of_utc: datetime | None = None

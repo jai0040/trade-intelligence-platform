@@ -10,6 +10,7 @@ import {
   BookOpen,
   Bot,
   ChevronRight,
+  Compass,
   CreditCard,
   Globe,
   Layers,
@@ -54,6 +55,7 @@ export type NavSectionId =
   | "scanner"
   | "opportunities"
   | "order-block"
+  | "pro-desk"
   | "stock-analysis"
   | "news"
   | "ai-analyst"
@@ -82,6 +84,7 @@ const SUBSCRIBER_NAV: NavItem[] = [
   { id: "scanner", label: "Stock Scanner", group: "Intelligence & Flow", icon: Radar },
   { id: "opportunities", label: "Trading Opportunities", group: "Intelligence & Flow", icon: Sparkles },
   { id: "order-block", label: "Order Flow & Zones", group: "Intelligence & Flow", badge: "LIVE", icon: Layers },
+  { id: "pro-desk", label: "Pro Zone & AI Desk", group: "Intelligence & Flow", badge: "PRO", icon: Compass },
   { id: "stock-analysis", label: "Stock Analysis & Charts", group: "Intelligence & Flow", icon: LineChart },
   { id: "watchlist", label: "Portfolio / Watchlist", group: "Portfolio & Logs", icon: Star },
   { id: "journal", label: "Trading Journal", group: "Portfolio & Logs", icon: BookOpen },

@@ -12,7 +12,13 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { OHLCVBarItem } from "@/lib/api";
+import type { OHLCVBarItem, ProAnalyticsBundle } from "@/lib/api";
+import {
+  ChartDrawingAndZonesOverlay,
+  type DrawToolMode,
+  type UserChartDrawing,
+} from "@/components/charts/ChartDrawingAndZonesOverlay";
+import { Eraser, Minus, MousePointer, PenTool, Square, TrendingUp, Type, Undo2 } from "lucide-react";
 
 export interface LiveChartIndicators {
   ema10: number | null;
@@ -21,6 +27,18 @@ export interface LiveChartIndicators {
   ema200: number | null;
   rsi14: number | null;
   rsiMa14: number | null;
+}
+
+export interface ProLayerConfig {
+  showVwap?: boolean;
+  showPrevDay?: boolean;
+  showInstCandles?: boolean;
+  showZones?: boolean;
+  showTrendlines?: boolean;
+  showSweeps?: boolean;
+  showReversals?: boolean;
+  showDeltaPane?: boolean;
+  cleanMode?: boolean;
 }
 
 interface CandlestickSignalChartProps {
@@ -33,6 +51,8 @@ interface CandlestickSignalChartProps {
   currency: "INR" | "USD";
   height?: number;
   isLive?: boolean;
+  proAnalytics?: ProAnalyticsBundle | null;
+  layerOverrides?: ProLayerConfig;
   onIndicatorsUpdate?: (indicators: LiveChartIndicators) => void;
 }
 
@@ -157,14 +177,18 @@ export function CandlestickSignalChart({
   currency,
   height = 560,
   isLive = false,
+  proAnalytics = null,
+  layerOverrides,
   onIndicatorsUpdate,
 }: CandlestickSignalChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const deltaContainerRef = useRef<HTMLDivElement | null>(null);
   const onIndicatorsUpdateRef = useRef(onIndicatorsUpdate);
   onIndicatorsUpdateRef.current = onIndicatorsUpdate;
   const chartRef = useRef<IChartApi | null>(null);
   const rsiChartRef = useRef<IChartApi | null>(null);
+  const deltaChartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const boundsSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -172,17 +196,39 @@ export function CandlestickSignalChart({
   const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiMaSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const deltaHistSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const cumDeltaLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastViewKeyRef = useRef<string>("");
   const barLookupRef = useRef<
     Map<number, { bar: OHLCVBarItem; prevClose: number; rsi14: number | null; rsiMa14: number | null }>
   >(new Map());
+  const [chartDims, setChartDims] = useState<{ width: number; height: number }>({ width: 840, height: 340 });
+  const [chartTimes, setChartTimes] = useState<number[]>([]);
   const [hovered, setHovered] = useState<HoveredBarStats | null>(null);
   const [showEma, setShowEma] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
   const [showRsiPane, setShowRsiPane] = useState(true);
+  const [showVwap, setShowVwap] = useState<boolean>(layerOverrides?.showVwap ?? true);
+  const [showPrevDay, setShowPrevDay] = useState<boolean>(layerOverrides?.showPrevDay ?? true);
+  const [showInstCandles, setShowInstCandles] = useState<boolean>(layerOverrides?.showInstCandles ?? true);
+  const [showZones, setShowZones] = useState<boolean>(layerOverrides?.showZones ?? true);
+  const [showTrendlines, setShowTrendlines] = useState<boolean>(layerOverrides?.showTrendlines ?? true);
+  const [showSweeps, setShowSweeps] = useState<boolean>(layerOverrides?.showSweeps ?? true);
+  const [showReversals, setShowReversals] = useState<boolean>(layerOverrides?.showReversals ?? false);
+  const [showDeltaPane, setShowDeltaPane] = useState<boolean>(layerOverrides?.showDeltaPane ?? false);
+  const [cleanMode, setCleanMode] = useState<boolean>(layerOverrides?.cleanMode ?? false);
+  const [showDrawBar, setShowDrawBar] = useState(false);
+  const [drawTool, setDrawTool] = useState<DrawToolMode>("none");
+  const [drawColor, setDrawColor] = useState<string>("#F59E0B");
+  const [drawings, setDrawings] = useState<UserChartDrawing[]>([]);
+  const [deltaStats, setDeltaStats] = useState<{ cumDelta: number; lastDelta: number }>({
+    cumDelta: 0,
+    lastDelta: 0,
+  });
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : true
   );
@@ -195,8 +241,19 @@ export function CandlestickSignalChart({
     rsiMa14: number | null;
   }>({ ema10: null, ema20: null, ema50: null, ema200: null, rsi14: null, rsiMa14: null });
 
-  const rsiPaneHeight = showRsiPane ? 116 : 0;
-  const mainHeight = Math.max(260, height - rsiPaneHeight);
+  const effVwap = !cleanMode && (layerOverrides?.showVwap ?? showVwap);
+  const effPrevDay = !cleanMode && (layerOverrides?.showPrevDay ?? showPrevDay);
+  const effInstCandles = !cleanMode && (layerOverrides?.showInstCandles ?? showInstCandles);
+  const effZones = !cleanMode && (layerOverrides?.showZones ?? showZones);
+  const effTrendlines = !cleanMode && (layerOverrides?.showTrendlines ?? showTrendlines);
+  const effSweeps = !cleanMode && (layerOverrides?.showSweeps ?? showSweeps);
+  const effReversals = !cleanMode && (layerOverrides?.showReversals ?? showReversals);
+  const effDeltaPane = !cleanMode && (layerOverrides?.showDeltaPane ?? showDeltaPane);
+  const effEma = !cleanMode && showEma;
+
+  const rsiPaneHeight = showRsiPane ? 108 : 0;
+  const deltaPaneHeight = effDeltaPane ? 106 : 0;
+  const mainHeight = Math.max(240, height - rsiPaneHeight - deltaPaneHeight);
 
   // Sync chart theme cleanly whenever Light/Dark mode is toggled
   useEffect(() => {
@@ -311,6 +368,13 @@ export function CandlestickSignalChart({
       priceLineVisible: false,
       lastValueVisible: false,
     });
+    const vwapSeries = chart.addLineSeries({
+      color: "#E2E8F0",
+      lineWidth: 2,
+      lineStyle: LineStyle.Solid,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
@@ -352,15 +416,17 @@ export function CandlestickSignalChart({
     ema20SeriesRef.current = ema20Series;
     ema50SeriesRef.current = ema50Series;
     ema200SeriesRef.current = ema200Series;
+    vwapSeriesRef.current = vwapSeries;
     priceLinesRef.current = [];
     lastViewKeyRef.current = "";
+    setChartDims({ width: container.clientWidth || 840, height: mainHeight });
 
     let rsiChart: IChartApi | null = null;
     const rsiContainer = rsiContainerRef.current;
     if (showRsiPane && rsiContainer) {
       rsiContainer.innerHTML = "";
       rsiChart = createChart(rsiContainer, {
-        height: 115,
+        height: 107,
         width: rsiContainer.clientWidth || container.clientWidth || 840,
         layout: {
           background: { type: ColorType.Solid, color: bgHex },
@@ -428,32 +494,88 @@ export function CandlestickSignalChart({
       rsiChartRef.current = rsiChart;
       rsiLineSeriesRef.current = rsiLine;
       rsiMaSeriesRef.current = rsiMaLine;
-
-      let syncing = false;
-      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (syncing || !range || !rsiChart) return;
-        syncing = true;
-        rsiChart.timeScale().setVisibleLogicalRange(range);
-        syncing = false;
-      });
-      rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (syncing || !range) return;
-        syncing = true;
-        chart.timeScale().setVisibleLogicalRange(range);
-        syncing = false;
-      });
     } else {
       rsiChartRef.current = null;
       rsiLineSeriesRef.current = null;
       rsiMaSeriesRef.current = null;
     }
 
+    let deltaChart: IChartApi | null = null;
+    const deltaContainer = deltaContainerRef.current;
+    if (effDeltaPane && deltaContainer) {
+      deltaContainer.innerHTML = "";
+      deltaChart = createChart(deltaContainer, {
+        height: 105,
+        width: deltaContainer.clientWidth || container.clientWidth || 840,
+        layout: {
+          background: { type: ColorType.Solid, color: bgHex },
+          textColor: textHex,
+        },
+        grid: {
+          vertLines: { color: gridColor },
+          horzLines: { color: gridColor },
+        },
+        rightPriceScale: {
+          borderColor: borderCol,
+          scaleMargins: { top: 0.14, bottom: 0.14 },
+        },
+        timeScale: {
+          visible: false,
+          borderColor: borderCol,
+          rightOffset: 6,
+        },
+      });
+      const deltaHist = deltaChart.addHistogramSeries({
+        priceFormat: { type: "volume" },
+        priceLineVisible: false,
+      });
+      const cumDeltaLine = deltaChart.addLineSeries({
+        color: "#FACC15",
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: true,
+      });
+      deltaChartRef.current = deltaChart;
+      deltaHistSeriesRef.current = deltaHist;
+      cumDeltaLineSeriesRef.current = cumDeltaLine;
+    } else {
+      deltaChartRef.current = null;
+      deltaHistSeriesRef.current = null;
+      cumDeltaLineSeriesRef.current = null;
+    }
+
+    let syncing = false;
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      syncing = true;
+      rsiChart?.timeScale().setVisibleLogicalRange(range);
+      deltaChart?.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+    });
+    rsiChart?.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      syncing = true;
+      chart.timeScale().setVisibleLogicalRange(range);
+      deltaChart?.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+    });
+    deltaChart?.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      syncing = true;
+      chart.timeScale().setVisibleLogicalRange(range);
+      rsiChart?.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+    });
+
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry && entry.contentRect.width > 0) {
         const w = Math.floor(entry.contentRect.width);
+        setChartDims({ width: w, height: mainHeight });
         chart.applyOptions({ width: w });
         rsiChart?.applyOptions({ width: w });
+        deltaChart?.applyOptions({ width: w });
       }
     });
     resizeObserver.observe(container);
@@ -468,14 +590,19 @@ export function CandlestickSignalChart({
       ema20SeriesRef.current = null;
       ema50SeriesRef.current = null;
       ema200SeriesRef.current = null;
+      vwapSeriesRef.current = null;
       rsiLineSeriesRef.current = null;
       rsiMaSeriesRef.current = null;
       rsiChartRef.current = null;
+      deltaHistSeriesRef.current = null;
+      cumDeltaLineSeriesRef.current = null;
+      deltaChartRef.current = null;
       chartRef.current = null;
       chart.remove();
       rsiChart?.remove();
+      deltaChart?.remove();
     };
-  }, [height, mainHeight, showRsiPane, currency, timeframe]);
+  }, [height, mainHeight, showRsiPane, effDeltaPane, currency, timeframe]);
 
   // Update chart colors live when user toggles Dark/Light theme without resetting zoom
   useEffect(() => {
@@ -497,6 +624,12 @@ export function CandlestickSignalChart({
       timeScale: { borderColor: borderCol },
     });
     rsiChartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: bgHex }, textColor: textHex },
+      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
+      rightPriceScale: { borderColor: borderCol },
+      timeScale: { borderColor: borderCol },
+    });
+    deltaChartRef.current?.applyOptions({
       layout: { background: { type: ColorType.Solid, color: bgHex }, textColor: textHex },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       rightPriceScale: { borderColor: borderCol },
@@ -531,15 +664,67 @@ export function CandlestickSignalChart({
       .sort((a, b) => a.time - b.time);
 
     if (normalized.length === 0) return;
+    setChartTimes(normalized.map((pt) => Number(pt.time)));
+
+    const instMap = new Map<number, string>();
+    if (proAnalytics?.institutional_candles) {
+      for (const ic of proAnalytics.institutional_candles) {
+        instMap.set(ic.time, ic.kind);
+      }
+    } else if (effInstCandles) {
+      const avgVol =
+        normalized.slice(-50).reduce((acc, p) => acc + p.volume, 0) /
+        Math.max(1, Math.min(50, normalized.length));
+      for (const pt of normalized) {
+        const rng = pt.high - pt.low;
+        if (rng <= 1e-6 || pt.open <= 0) continue;
+        const body = Math.abs(pt.close - pt.open);
+        const bodyRatio = body / rng;
+        const upperWick = pt.high - Math.max(pt.open, pt.close);
+        const lowerWick = Math.min(pt.open, pt.close) - pt.low;
+        const tol = Math.max(rng * 0.04, pt.open * 0.0003);
+        if (pt.close < pt.open && upperWick <= tol && bodyRatio >= 0.55) instMap.set(Number(pt.time), "OPEN_HIGH");
+        else if (pt.close > pt.open && lowerWick <= tol && bodyRatio >= 0.55) instMap.set(Number(pt.time), "OPEN_LOW");
+        else if (pt.close > pt.open && bodyRatio >= 0.78 && pt.volume >= avgVol * 0.85) instMap.set(Number(pt.time), "BULL_MARUBOZU");
+        else if (pt.close < pt.open && bodyRatio >= 0.78 && pt.volume >= avgVol * 0.85) instMap.set(Number(pt.time), "BEAR_MARUBOZU");
+      }
+    }
 
     candleSeries.setData(
-      normalized.map((pt) => ({
-        time: pt.time,
-        open: pt.open,
-        high: pt.high,
-        low: pt.low,
-        close: pt.close,
-      }))
+      normalized.map((pt) => {
+        const instKind = effInstCandles ? instMap.get(Number(pt.time)) : undefined;
+        if (instKind === "OPEN_HIGH" || instKind === "BEAR_MARUBOZU") {
+          return {
+            time: pt.time,
+            open: pt.open,
+            high: pt.high,
+            low: pt.low,
+            close: pt.close,
+            color: instKind === "OPEN_HIGH" ? "#C026D3" : "#F43F5E",
+            borderColor: "#FDE047",
+            wickColor: "#FDE047",
+          };
+        }
+        if (instKind === "OPEN_LOW" || instKind === "BULL_MARUBOZU") {
+          return {
+            time: pt.time,
+            open: pt.open,
+            high: pt.high,
+            low: pt.low,
+            close: pt.close,
+            color: instKind === "OPEN_LOW" ? "#0284C7" : "#10B981",
+            borderColor: "#FACC15",
+            wickColor: "#FACC15",
+          };
+        }
+        return {
+          time: pt.time,
+          open: pt.open,
+          high: pt.high,
+          low: pt.low,
+          close: pt.close,
+        };
+      })
     );
 
     volumeSeries.setData(
@@ -588,7 +773,7 @@ export function CandlestickSignalChart({
     onIndicatorsUpdateRef.current?.(nextIndicators);
 
     const toLineData = (vals: (number | null)[]) =>
-      showEma
+      effEma
         ? normalized.map((pt, i) =>
             vals[i] !== null ? { time: pt.time, value: vals[i] as number } : { time: pt.time }
           )
@@ -598,6 +783,67 @@ export function CandlestickSignalChart({
     ema20SeriesRef.current?.setData(toLineData(ema20Vals));
     ema50SeriesRef.current?.setData(toLineData(ema50Vals));
     ema200SeriesRef.current?.setData(toLineData(ema200Vals));
+
+    if (effVwap) {
+      if (proAnalytics?.vwap_series && proAnalytics.vwap_series.length > 0) {
+        const vMap = new Map(proAnalytics.vwap_series.map((v) => [v.time, v.value]));
+        vwapSeriesRef.current?.setData(
+          normalized.map((pt) => {
+            const v = vMap.get(Number(pt.time));
+            return v !== undefined ? { time: pt.time, value: v } : { time: pt.time };
+          })
+        );
+      } else {
+        let pv = 0;
+        let vv = 0;
+        let prevDay = "";
+        vwapSeriesRef.current?.setData(
+          normalized.map((pt) => {
+            const dayKey = pt.bar.bar_start_utc.slice(0, 10);
+            if (timeframe !== "1d" && prevDay && dayKey !== prevDay) {
+              pv = 0;
+              vv = 0;
+            }
+            prevDay = dayKey;
+            const tp = (pt.high + pt.low + pt.close) / 3;
+            const vol = Math.max(1, pt.volume);
+            pv += tp * vol;
+            vv += vol;
+            return { time: pt.time, value: pv / vv };
+          })
+        );
+      }
+    } else {
+      vwapSeriesRef.current?.setData([]);
+    }
+
+    if (effDeltaPane || showDeltaPane) {
+      let runningCum = 0;
+      let lastD = 0;
+      let prevDay = "";
+      const deltaPts = normalized.map((pt) => {
+        const dayKey = pt.bar.bar_start_utc.slice(0, 10);
+        if (timeframe !== "1d" && prevDay && dayKey !== prevDay) runningCum = 0;
+        prevDay = dayKey;
+        const rng = pt.high - pt.low;
+        const buyRatio = rng > 1e-6 ? Math.max(0, Math.min(1, (pt.close - pt.low) / rng)) : pt.close >= pt.open ? 0.65 : 0.35;
+        const delta = (2 * buyRatio - 1) * pt.volume;
+        runningCum += delta;
+        lastD = delta;
+        return { time: pt.time, delta, cum: runningCum };
+      });
+      setDeltaStats({ cumDelta: runningCum, lastDelta: lastD });
+      if (effDeltaPane) {
+        deltaHistSeriesRef.current?.setData(
+          deltaPts.map((d) => ({
+            time: d.time,
+            value: d.delta,
+            color: d.delta >= 0 ? "rgba(16, 185, 129, 0.78)" : "rgba(239, 68, 68, 0.78)",
+          }))
+        );
+        cumDeltaLineSeriesRef.current?.setData(deltaPts.map((d) => ({ time: d.time, value: d.cum })));
+      }
+    }
 
     if (showRsiPane) {
       // Preserve exact 1:1 logical index alignment with candles using WhitespaceData for initial warm-up bars
@@ -665,7 +911,31 @@ export function CandlestickSignalChart({
           lastMarkerIdx = i;
         }
       }
+      if (effSweeps && proAnalytics?.sweeps) {
+        for (const sw of proAnalytics.sweeps) {
+          markers.push({
+            time: sw.time as UTCTimestamp,
+            position: sw.kind === "BEAR_SWEEP" ? "aboveBar" : "belowBar",
+            color: "#FACC15",
+            shape: "circle",
+            text: sw.label,
+          });
+        }
+      }
+      markers.sort((a, b) => Number(a.time) - Number(b.time));
       candleSeries.setMarkers(markers);
+    } else if (effSweeps && proAnalytics?.sweeps && proAnalytics.sweeps.length > 0) {
+      candleSeries.setMarkers(
+        proAnalytics.sweeps
+          .map((sw) => ({
+            time: sw.time as UTCTimestamp,
+            position: (sw.kind === "BEAR_SWEEP" ? "aboveBar" : "belowBar") as "aboveBar" | "belowBar",
+            color: "#FACC15",
+            shape: "circle" as const,
+            text: sw.label,
+          }))
+          .sort((a, b) => Number(a.time) - Number(b.time))
+      );
     } else {
       candleSeries.setMarkers([]);
     }
@@ -718,6 +988,87 @@ export function CandlestickSignalChart({
       );
     }
 
+    // Previous Day High / Low / Open / Close horizontal lines
+    if (effPrevDay) {
+      let prevLevels = proAnalytics?.previous_day ?? null;
+      if (!prevLevels && normalized.length >= 2) {
+        if (timeframe === "1d") {
+          const p = normalized[normalized.length - 2];
+          prevLevels = { session_date: "", pdh: p.high, pdl: p.low, pdo: p.open, pdc: p.close };
+        } else {
+          const byDate = new Map<string, typeof normalized>();
+          for (const pt of normalized) {
+            const dk = pt.bar.bar_start_utc.slice(0, 10);
+            const arr = byDate.get(dk) ?? [];
+            arr.push(pt);
+            byDate.set(dk, arr);
+          }
+          const dKeys = Array.from(byDate.keys()).sort();
+          if (dKeys.length >= 2) {
+            const pBars = byDate.get(dKeys[dKeys.length - 2])!;
+            prevLevels = {
+              session_date: dKeys[dKeys.length - 2],
+              pdh: Math.max(...pBars.map((b) => b.high)),
+              pdl: Math.min(...pBars.map((b) => b.low)),
+              pdo: pBars[0].open,
+              pdc: pBars[pBars.length - 1].close,
+            };
+          }
+        }
+      }
+      if (prevLevels) {
+        priceLinesRef.current.push(
+          candleSeries.createPriceLine({
+            price: prevLevels.pdh,
+            color: "#EF4444",
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: "PDH",
+          }),
+          candleSeries.createPriceLine({
+            price: prevLevels.pdl,
+            color: "#D946EF",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "PDL",
+          }),
+          candleSeries.createPriceLine({
+            price: prevLevels.pdo,
+            color: "#FACC15",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "PDO",
+          }),
+          candleSeries.createPriceLine({
+            price: prevLevels.pdc,
+            color: "#22C55E",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: "PDC",
+          })
+        );
+      }
+    }
+
+    if (effReversals && proAnalytics?.reversals) {
+      for (const rv of proAnalytics.reversals) {
+        priceLinesRef.current.push(
+          candleSeries.createPriceLine({
+            price: rv.price,
+            color: rv.kind === "BUY_REV" ? "#10B981" : "#E879F9",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: rv.label,
+          })
+        );
+      }
+    }
+
     if (normalized.length >= 2) {
       let minPrice = Math.min(...normalized.map((d) => d.low));
       let maxPrice = Math.max(...normalized.map((d) => d.high));
@@ -746,9 +1097,29 @@ export function CandlestickSignalChart({
     if (lastViewKeyRef.current !== viewKey) {
       chart.timeScale().fitContent();
       rsiChartRef.current?.timeScale().fitContent();
+      deltaChartRef.current?.timeScale().fitContent();
       lastViewKeyRef.current = viewKey;
     }
-  }, [bars, symbolKey, timeframe, entryPrice, stopLoss, targetPrice, currency, showEma, showMarkers, showRsiPane]);
+  }, [
+    bars,
+    symbolKey,
+    timeframe,
+    entryPrice,
+    stopLoss,
+    targetPrice,
+    currency,
+    effEma,
+    effVwap,
+    effPrevDay,
+    effInstCandles,
+    effSweeps,
+    effReversals,
+    effDeltaPane,
+    showMarkers,
+    showRsiPane,
+    showDeltaPane,
+    proAnalytics,
+  ]);
 
   if (bars.length === 0) {
     return (
@@ -853,47 +1224,159 @@ export function CandlestickSignalChart({
               </span>
             </div>
           )}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center flex-wrap gap-1">
+            {[
+              { key: "ema", label: "EMAs", active: effEma, onClick: () => setShowEma((v) => !v), cls: "bg-sky-500/20 text-sky-300" },
+              { key: "sig", label: "Signals", active: showMarkers, onClick: () => setShowMarkers((v) => !v), cls: "bg-emerald-500/20 text-emerald-300" },
+              { key: "rsi", label: "RSI", active: showRsiPane, onClick: () => setShowRsiPane((v) => !v), cls: "bg-purple-500/20 text-purple-300" },
+              { key: "vwap", label: "VWAP", active: effVwap, onClick: () => setShowVwap((v) => !v), cls: "bg-slate-200/20 text-slate-200" },
+              { key: "pd", label: "PDH/L", active: effPrevDay, onClick: () => setShowPrevDay((v) => !v), cls: "bg-amber-500/20 text-amber-300" },
+              { key: "inst", label: "Inst.", active: effInstCandles, onClick: () => setShowInstCandles((v) => !v), cls: "bg-fuchsia-500/20 text-fuchsia-300" },
+              { key: "delta", label: "Delta", active: effDeltaPane, onClick: () => setShowDeltaPane((v) => !v), cls: "bg-teal-500/20 text-teal-300" },
+              ...(proAnalytics
+                ? [
+                    { key: "zones", label: "Zones", active: effZones, onClick: () => setShowZones((v) => !v), cls: "bg-emerald-500/20 text-emerald-300" },
+                    { key: "trend", label: "Trend", active: effTrendlines, onClick: () => setShowTrendlines((v) => !v), cls: "bg-cyan-500/20 text-cyan-300" },
+                    { key: "rev", label: "Rev", active: effReversals, onClick: () => setShowReversals((v) => !v), cls: "bg-pink-500/20 text-pink-300" },
+                  ]
+                : []),
+            ].map((btn) => (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={btn.onClick}
+                className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                  btn.active ? btn.cls : "text-slate-500 dark:text-slate-400 hover:text-foreground"
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
             <button
               type="button"
-              onClick={() => setShowEma((v) => !v)}
+              onClick={() => setCleanMode((v) => !v)}
               className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showEma
-                  ? "bg-sky-500/20 text-sky-700 dark:text-sky-300"
+                cleanMode
+                  ? "bg-amber-500 text-slate-950"
                   : "text-slate-500 dark:text-slate-400 hover:text-foreground"
               }`}
+              title="Toggle Clean Chart Mode"
             >
-              EMAs
+              Clean
             </button>
             <button
               type="button"
-              onClick={() => setShowMarkers((v) => !v)}
-              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showMarkers
-                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+              onClick={() => setShowDrawBar((v) => !v)}
+              className={`px-2 py-0.5 rounded font-semibold transition-colors inline-flex items-center gap-1 ${
+                showDrawBar || drawTool !== "none"
+                  ? "bg-accent/25 text-accent"
                   : "text-slate-500 dark:text-slate-400 hover:text-foreground"
               }`}
+              title="Toggle Drawing Tools"
             >
-              Signals
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRsiPane((v) => !v)}
-              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                showRsiPane
-                  ? "bg-purple-500/20 text-purple-700 dark:text-purple-300"
-                  : "text-slate-500 dark:text-slate-400 hover:text-foreground"
-              }`}
-            >
-              RSI
+              <PenTool className="h-3 w-3" />
+              <span>Draw</span>
             </button>
           </div>
         </div>
       </div>
 
-      <div ref={containerRef} style={{ height: mainHeight }} className="w-full" />
+      {/* Interactive Chart Drawing Toolbar */}
+      {(showDrawBar || drawTool !== "none") && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-slate-900/90 px-3 py-1.5 text-[11px] font-mono">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: "none", label: "Cursor", Icon: MousePointer },
+                { id: "trendline", label: "Trendline", Icon: TrendingUp },
+                { id: "hline", label: "H-Line", Icon: Minus },
+                { id: "box", label: "Zone Box", Icon: Square },
+                { id: "pen", label: "Freehand", Icon: PenTool },
+                { id: "text", label: "Text", Icon: Type },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setDrawTool(id)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors ${
+                  drawTool === id
+                    ? "bg-accent text-accent-foreground font-semibold"
+                    : "text-slate-300 hover:bg-white/10"
+                }`}
+              >
+                <Icon className="h-3 w-3" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1">
+              {["#F59E0B", "#EF4444", "#10B981", "#38BDF8", "#E879F9", "#FFFFFF"].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  onClick={() => setDrawColor(col)}
+                  aria-label={`Drawing color ${col}`}
+                  className={`h-4 w-4 rounded-full border transition-transform ${
+                    drawColor === col ? "scale-125 border-white ring-1 ring-accent" : "border-white/30"
+                  }`}
+                  style={{ backgroundColor: col }}
+                />
+              ))}
+            </div>
+            {drawings.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDrawings((d) => d.slice(0, -1))}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-slate-300 hover:text-white"
+                  title="Undo last drawing"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawings([])}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/15"
+                  title="Clear all drawings"
+                >
+                  <Eraser className="h-3 w-3" />
+                  <span>Clear ({drawings.length})</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="relative w-full" style={{ height: mainHeight }}>
+        <div ref={containerRef} style={{ height: mainHeight }} className="w-full" />
+        <ChartDrawingAndZonesOverlay
+          chart={chartRef.current}
+          series={candleSeriesRef.current}
+          width={chartDims.width}
+          height={chartDims.height}
+          zones={proAnalytics?.zones ?? []}
+          trendlines={proAnalytics?.trendlines ?? []}
+          showZones={effZones}
+          showTrendlines={effTrendlines}
+          cleanMode={cleanMode}
+          drawTool={drawTool}
+          drawColor={drawColor}
+          drawings={drawings}
+          onAddDrawing={(d) => {
+            setDrawings((prev) => [...prev, d]);
+            if (d.tool !== "pen") setDrawTool("none");
+          }}
+          chartTimes={chartTimes}
+        />
+      </div>
+
       {showRsiPane && (
-        <div className="relative w-full border-t border-border bg-white dark:bg-[#131722]" style={{ height: 116 }}>
+        <div className="relative w-full border-t border-border bg-white dark:bg-[#131722]" style={{ height: 108 }}>
           <div className="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 text-[10px] font-mono">
             <span className="text-purple-600 dark:text-purple-400 font-semibold">
               RSI(14) {activeStats.rsi14 !== null ? activeStats.rsi14.toFixed(2) : "—"}
@@ -902,7 +1385,25 @@ export function CandlestickSignalChart({
               RSI MA {activeStats.rsiMa14 !== null ? activeStats.rsiMa14.toFixed(2) : "—"}
             </span>
           </div>
-          <div ref={rsiContainerRef} style={{ height: 115 }} className="w-full" />
+          <div ref={rsiContainerRef} style={{ height: 107 }} className="w-full" />
+        </div>
+      )}
+
+      {effDeltaPane && (
+        <div className="relative w-full border-t border-border bg-white dark:bg-[#131722]" style={{ height: 106 }}>
+          <div className="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 text-[10px] font-mono">
+            <span className="text-muted-foreground font-semibold uppercase">Session Tape Delta:</span>
+            <span className={deltaStats.cumDelta >= 0 ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
+              CUM Δ {deltaStats.cumDelta >= 0 ? "+" : ""}
+              {formatVolume(Math.abs(deltaStats.cumDelta))}
+              {deltaStats.cumDelta < 0 ? " (Sell)" : " (Buy)"}
+            </span>
+            <span className={deltaStats.lastDelta >= 0 ? "text-emerald-400" : "text-red-400"}>
+              Last {deltaStats.lastDelta >= 0 ? "+" : "-"}
+              {formatVolume(Math.abs(deltaStats.lastDelta))}
+            </span>
+          </div>
+          <div ref={deltaContainerRef} style={{ height: 105 }} className="w-full" />
         </div>
       )}
     </div>

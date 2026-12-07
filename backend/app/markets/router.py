@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as DbSession
 
-from app.authentication.dependencies import AuthContext, get_app_settings, get_current_auth, get_db
+from app.authentication.dependencies import AuthContext, get_app_settings, get_current_auth, get_db, require_csrf
 from app.core.config import Settings
 from app.markets.schemas import (
     IndexSnapshotResponse,
@@ -21,9 +22,11 @@ from app.markets.service import (
     build_all_market_statuses,
     fetch_instrument_bars,
     fetch_instrument_dossier,
+    fetch_instrument_pro_analytics,
     fetch_instrument_quote,
     fetch_market_indices,
     fetch_market_order_blocks,
+    run_instrument_backtest,
     search_instruments,
 )
 from data_providers.base import MarketDataProvider
@@ -171,4 +174,53 @@ def get_market_order_blocks_endpoint(
         timeframe=timeframe,
         providers=_get_providers(request),
         monitor=_get_health_monitor(request),
+    )
+
+
+class BacktestRunRequest(BaseModel):
+    strategy: Literal["ensemble", "ema_trend", "rsi_momentum", "orb_breakout"] = "ensemble"
+    timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "1d"] = "15m"
+    initial_capital: float = Field(default=100_000.0, ge=1000.0, le=100_000_000.0)
+    risk_per_trade_pct: float = Field(default=1.0, ge=0.25, le=5.0)
+
+
+@router.get("/instruments/{instrument_id}/pro-analytics")
+def get_instrument_pro_analytics_endpoint(
+    instrument_id: str,
+    request: Request,
+    timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "1d"] = Query(default="5m"),
+    _auth: AuthContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    """Return full Pro Zone Desk overlays, Institutional Candles, Session Delta Tape, AI Regime & Ensemble score."""
+    return fetch_instrument_pro_analytics(
+        instrument_id,
+        timeframe=timeframe,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+        settings=settings,
+    )
+
+
+@router.post(
+    "/instruments/{instrument_id}/backtest",
+    dependencies=[Depends(require_csrf)],
+)
+def run_instrument_backtest_endpoint(
+    instrument_id: str,
+    payload: BacktestRunRequest,
+    request: Request,
+    _auth: AuthContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, Any]:
+    """Run Signals-Only historical strategy backtest for any Equity, Index, NFO Futures, or MCX Commodity."""
+    return run_instrument_backtest(
+        instrument_id,
+        strategy=payload.strategy,
+        timeframe=payload.timeframe,
+        initial_capital=payload.initial_capital,
+        risk_per_trade_pct=payload.risk_per_trade_pct,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+        settings=settings,
     )

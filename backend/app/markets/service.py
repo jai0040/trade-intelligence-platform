@@ -481,6 +481,21 @@ def resolve_or_provision_sql_instrument(
     ex_row = db.execute(
         select(DbExchange).where(DbExchange.code == domain_inst.exchange_code.value)
     ).scalar_one_or_none()
+    if mkt_row is not None and ex_row is None and domain_inst.exchange_code.value in {"MCX", "NFO"}:
+        from datetime import time as dt_time
+
+        is_mcx = domain_inst.exchange_code.value == "MCX"
+        ex_row = DbExchange(
+            market_id=mkt_row.id,
+            code=domain_inst.exchange_code.value,
+            mic_code="XMCX" if is_mcx else "XNSE",
+            name="Multi Commodity Exchange" if is_mcx else "NSE Futures & Options",
+            regular_open_local=dt_time(9, 0) if is_mcx else dt_time(9, 15),
+            regular_close_local=dt_time(23, 30) if is_mcx else dt_time(15, 30),
+            session_5m_bars=174 if is_mcx else 75,
+        )
+        db.add(ex_row)
+        db.flush()
     if mkt_row is None or ex_row is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="Market or exchange is not seeded.")
 
@@ -1508,4 +1523,114 @@ def _build_market_order_blocks(
     }
 
     return payload
+
+
+def _bars_dicts_to_domain(instrument_id: str, timeframe: str, bar_dicts: list[dict[str, Any]], now: datetime) -> list[Any]:
+    from domain.models import OHLCVBar
+
+    out: list[OHLCVBar] = []
+    for b in bar_dicts:
+        out.append(
+            OHLCVBar(
+                instrument_id=instrument_id,
+                timeframe=timeframe,
+                bar_start_utc=b["bar_start_utc"],
+                bar_end_utc=b["bar_end_utc"],
+                open=Decimal(str(b["open"])),
+                high=Decimal(str(b["high"])),
+                low=Decimal(str(b["low"])),
+                close=Decimal(str(b["close"])),
+                volume=int(b.get("volume") or 0),
+                is_complete=bool(b.get("is_complete", True)),
+                source_provider="market_service",
+                fetched_at_utc=now,
+            )
+        )
+    return out
+
+
+def fetch_instrument_pro_analytics(
+    instrument_id: str,
+    *,
+    timeframe: str = "5m",
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Return Pro Desk OHLCV bars + PDH/PDL/PDO/PDC, Institutional Candles, Zones, Trendlines, Sweeps, Delta & AI Regime."""
+    from domain.models import QuoteSnapshot
+    from signal_engine.ai_quant_engine import compute_pro_desk_analytics
+
+    bar_limit = 260 if timeframe == "1d" else 320
+    bars_payload = fetch_instrument_bars(
+        instrument_id,
+        timeframe=timeframe,
+        limit=bar_limit,
+        providers=providers,
+        monitor=monitor,
+        settings=settings,
+    )
+    now = datetime.now(timezone.utc)
+    domain_bars = _bars_dicts_to_domain(instrument_id, timeframe, bars_payload["bars"], now)
+
+    lq = bars_payload.get("live_quote")
+    quote_obj: QuoteSnapshot | None = None
+    if isinstance(lq, dict) and Decimal(str(lq.get("last_price") or 0)) > Decimal("0"):
+        quote_obj = QuoteSnapshot(
+            instrument_id=bars_payload["instrument"]["instrument_id"],
+            last_price=Decimal(str(lq["last_price"])),
+            prev_close=Decimal(str(lq.get("prev_close") or lq["last_price"])),
+            volume=int(lq.get("volume") or 0),
+            quote_timestamp_utc=lq.get("quote_timestamp_utc") or now,
+            fetched_at_utc=now,
+            source_provider=bars_payload["source_provider"],
+            is_delayed=bool(bars_payload["data_freshness"].get("is_stale")),
+            delay_seconds=int(bars_payload["data_freshness"].get("delay_seconds") or 0),
+        )
+
+    analytics = compute_pro_desk_analytics(bars=domain_bars, quote=quote_obj)
+    return {
+        **bars_payload,
+        "pro_analytics": analytics,
+    }
+
+
+def run_instrument_backtest(
+    instrument_id: str,
+    *,
+    strategy: str = "ensemble",
+    timeframe: str = "15m",
+    initial_capital: float = 100_000.0,
+    risk_per_trade_pct: float = 1.0,
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Execute Signals-Only historical strategy backtest on live/cached OHLCV candles."""
+    from signal_engine.ai_quant_engine import run_strategy_backtest
+
+    bar_limit = 360 if timeframe != "1d" else 260
+    bars_payload = fetch_instrument_bars(
+        instrument_id,
+        timeframe=timeframe,
+        limit=bar_limit,
+        providers=providers,
+        monitor=monitor,
+        settings=settings,
+    )
+    now = datetime.now(timezone.utc)
+    domain_bars = _bars_dicts_to_domain(instrument_id, timeframe, bars_payload["bars"], now)
+    result = run_strategy_backtest(
+        domain_bars,
+        strategy=strategy,
+        initial_capital=initial_capital,
+        risk_per_trade_pct=risk_per_trade_pct,
+    )
+    return {
+        "instrument": bars_payload["instrument"],
+        "timeframe": timeframe,
+        "source_provider": bars_payload["source_provider"],
+        "backtest": result,
+    }
+
 

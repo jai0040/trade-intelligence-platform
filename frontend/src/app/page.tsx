@@ -42,6 +42,10 @@ const OrderBlockFlowView = dynamic(
   () => import("@/components/views/OrderBlockFlowView").then((m) => m.OrderBlockFlowView),
   { ssr: false, loading: ViewLoader }
 );
+const ProZoneDeskView = dynamic(
+  () => import("@/components/views/ProZoneDeskView").then((m) => m.ProZoneDeskView),
+  { ssr: false, loading: ViewLoader }
+);
 const PerformanceView = dynamic(
   () => import("@/components/views/PerformanceView").then((m) => m.PerformanceView),
   { ssr: false, loading: ViewLoader }
@@ -469,6 +473,8 @@ export default function TradingIntelligenceDashboardPage() {
                 setActiveNav("stock-analysis");
               }}
             />
+          ) : activeNav === "pro-desk" ? (
+            <ProZoneDeskView marketScope={marketScope} />
           ) : activeNav === "stock-analysis" ? (
             <StockAnalysisView marketScope={marketScope} initialSymbol={selectedSymbol} />
           ) : activeNav === "news" ? (

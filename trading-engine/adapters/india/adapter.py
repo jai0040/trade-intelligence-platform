@@ -64,12 +64,14 @@ class IndiaMarketAdapter(MarketAdapter):
     market_code = MarketCode.IN
     currency = "INR"
     timezone_name = "Asia/Kolkata"
-    supported_exchanges = (ExchangeCode.NSE, ExchangeCode.BSE)
+    supported_exchanges = (ExchangeCode.NSE, ExchangeCode.BSE, ExchangeCode.NFO, ExchangeCode.MCX)
     session_5m_bar_count = 75  # 09:15 to 15:30 IST = 375 minutes = 75 x 5m bars
 
     PRE_OPEN_LOCAL = time(9, 0)
     REGULAR_OPEN_LOCAL = time(9, 15)
     REGULAR_CLOSE_LOCAL = time(15, 30)
+    MCX_OPEN_LOCAL = time(9, 0)
+    MCX_CLOSE_LOCAL = time(23, 30)
     ENTRY_START_OFFSET_MINUTES = 15  # 09:30 IST (after 15m opening range)
     ENTRY_CUTOFF_BEFORE_CLOSE_MINUTES = 30  # 15:00 IST (30m before close)
 
@@ -92,6 +94,12 @@ class IndiaMarketAdapter(MarketAdapter):
             cleaned = cleaned[4:]
         elif cleaned.startswith("BSE:"):
             exchange = ExchangeCode.BSE
+            cleaned = cleaned[4:]
+        elif cleaned.startswith("NFO:"):
+            exchange = ExchangeCode.NFO
+            cleaned = cleaned[4:]
+        elif cleaned.startswith("MCX:"):
+            exchange = ExchangeCode.MCX
             cleaned = cleaned[4:]
         elif cleaned.endswith(".NS"):
             exchange = ExchangeCode.NSE
@@ -227,11 +235,15 @@ class IndiaMarketAdapter(MarketAdapter):
                 session_5m_bars=0,
             )
 
-        open_dt = datetime.combine(session_date, self.REGULAR_OPEN_LOCAL, tzinfo=tz)
-        close_dt = datetime.combine(session_date, self.REGULAR_CLOSE_LOCAL, tzinfo=tz)
+        is_mcx = exchange == ExchangeCode.MCX
+        open_loc = self.MCX_OPEN_LOCAL if is_mcx else self.REGULAR_OPEN_LOCAL
+        close_loc = self.MCX_CLOSE_LOCAL if is_mcx else self.REGULAR_CLOSE_LOCAL
+        open_dt = datetime.combine(session_date, open_loc, tzinfo=tz)
+        close_dt = datetime.combine(session_date, close_loc, tzinfo=tz)
         pre_open_dt = datetime.combine(session_date, self.PRE_OPEN_LOCAL, tzinfo=tz)
         entry_start_dt = open_dt + timedelta(minutes=self.ENTRY_START_OFFSET_MINUTES)
         entry_cutoff_dt = close_dt - timedelta(minutes=self.ENTRY_CUTOFF_BEFORE_CLOSE_MINUTES)
+        bars_count = 174 if is_mcx else self.session_5m_bar_count
 
         return MarketSession(
             market_code=self.market_code,
@@ -248,7 +260,7 @@ class IndiaMarketAdapter(MarketAdapter):
             pre_open_utc=pre_open_dt.astimezone(timezone.utc),
             entry_start_utc=entry_start_dt.astimezone(timezone.utc),
             entry_cutoff_utc=entry_cutoff_dt.astimezone(timezone.utc),
-            session_5m_bars=self.session_5m_bar_count,
+            session_5m_bars=bars_count,
         )
 
     def get_cost_model_bps(self) -> Decimal:

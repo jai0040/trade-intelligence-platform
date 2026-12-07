@@ -16,6 +16,8 @@ class MarketCode(str, Enum):
 class ExchangeCode(str, Enum):
     NSE = "NSE"
     BSE = "BSE"
+    NFO = "NFO"
+    MCX = "MCX"
     NASDAQ = "NASDAQ"
     NYSE = "NYSE"
 
@@ -24,6 +26,8 @@ class AssetType(str, Enum):
     EQUITY = "EQUITY"
     ETF = "ETF"
     INDEX = "INDEX"
+    FUTURES = "FUTURES"
+    COMMODITY = "COMMODITY"
 
 
 class SessionPhase(str, Enum):

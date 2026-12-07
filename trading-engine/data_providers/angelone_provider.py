@@ -121,6 +121,8 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         self._bars_key_locks: dict[tuple[str, str], threading.Lock] = {}
         self._catalog_by_symbol: dict[str, dict[str, Any]] = {}
         self._nfo_fut_by_symbol: dict[str, dict[str, Any]] = {}
+        self._nfo_idx_fut_by_symbol: dict[str, dict[str, Any]] = {}
+        self._mcx_fut_by_symbol: dict[str, dict[str, Any]] = {}
         self._catalog_loaded_at: float = 0.0
         self._yf_name_cache: dict[str, str] = {}
         self._last_hist_req_ts: float = 0.0
@@ -316,19 +318,21 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         )
 
     def _ensure_catalog_loaded(self) -> None:
-        """Lazy-load AngelOne's full NSE equity catalog + nearest NFO FUTSTK tokens from Scrip Master."""
+        """Lazy-load AngelOne's NSE equity, NFO index/stock futures, and MCX commodity futures from Scrip Master."""
         now_ts = time.time()
         with self._catalog_lock:
             if self._catalog_by_symbol and (now_ts - self._catalog_loaded_at) < 86400.0:
                 return
 
-            cache_path = Path(tempfile.gettempdir()) / "angelone_nse_catalog_v2.json"
+            cache_path = Path(tempfile.gettempdir()) / "angelone_nse_catalog_v3.json"
             if cache_path.exists() and (now_ts - cache_path.stat().st_mtime) < 86400.0:
                 try:
                     raw = json.loads(cache_path.read_text(encoding="utf-8"))
                     if isinstance(raw, dict) and raw.get("eq"):
                         self._catalog_by_symbol = raw["eq"]
                         self._nfo_fut_by_symbol = raw.get("nfo_fut") or {}
+                        self._nfo_idx_fut_by_symbol = raw.get("nfo_idx_fut") or {}
+                        self._mcx_fut_by_symbol = raw.get("mcx_fut") or {}
                         self._catalog_loaded_at = now_ts
                         return
                 except Exception:
@@ -336,6 +340,8 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
 
             catalog: dict[str, dict[str, Any]] = {}
             nfo_fut: dict[str, dict[str, Any]] = {}
+            nfo_idx_fut: dict[str, dict[str, Any]] = {}
+            mcx_fut: dict[str, dict[str, Any]] = {}
             today_date = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
             try:
                 req = urllib.request.Request(
@@ -347,6 +353,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 if isinstance(rows, list):
                     for item in rows:
                         seg = item.get("exch_seg")
+                        inst_type = str(item.get("instrumenttype") or "").upper()
                         if (
                             seg == "NSE"
                             and str(item.get("symbol", "")).endswith("-EQ")
@@ -370,7 +377,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                             }
                         elif (
                             seg == "NFO"
-                            and item.get("instrumenttype") == "FUTSTK"
+                            and inst_type in {"FUTSTK", "FUTIDX"}
                             and item.get("token")
                         ):
                             underlying = str(item.get("name") or "").strip().upper()
@@ -383,19 +390,54 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                                 continue
                             if exp_dt < today_date:
                                 continue
-                            prev = nfo_fut.get(underlying)
+                            target_map = nfo_idx_fut if inst_type == "FUTIDX" else nfo_fut
+                            prev = target_map.get(underlying)
                             if prev is None or exp_dt.isoformat() < prev["expiry_iso"]:
-                                nfo_fut[underlying] = {
+                                target_map[underlying] = {
                                     "sym": underlying,
                                     "tsym": str(item.get("symbol") or ""),
                                     "tok": str(item["token"]),
                                     "expiry_iso": exp_dt.isoformat(),
                                     "lot": max(1, int(item.get("lotsize") or 1)),
                                 }
+                        elif seg == "MCX" and inst_type in {"FUTCOM", "FUTIDX"} and item.get("token"):
+                            underlying = str(item.get("name") or "").strip().upper()
+                            exp_str = str(item.get("expiry") or "").strip().upper()
+                            if not underlying or not exp_str:
+                                continue
+                            try:
+                                exp_dt = datetime.strptime(exp_str, "%d%b%Y").date()
+                            except Exception:
+                                continue
+                            if exp_dt < today_date:
+                                continue
+                            tick_raw = item.get("tick_size") or "1"
+                            try:
+                                tick_num = float(tick_raw)
+                                tick_val = str(round(tick_num / 100.0, 2)) if tick_num >= 10.0 else str(tick_num)
+                            except Exception:
+                                tick_val = "1.00"
+                            prev = mcx_fut.get(underlying)
+                            if prev is None or exp_dt.isoformat() < prev["expiry_iso"]:
+                                mcx_fut[underlying] = {
+                                    "sym": underlying,
+                                    "tsym": str(item.get("symbol") or ""),
+                                    "tok": str(item["token"]),
+                                    "expiry_iso": exp_dt.isoformat(),
+                                    "lot": max(1, int(item.get("lotsize") or 1)),
+                                    "tick": tick_val,
+                                }
                 if catalog:
                     try:
                         cache_path.write_text(
-                            json.dumps({"eq": catalog, "nfo_fut": nfo_fut}),
+                            json.dumps(
+                                {
+                                    "eq": catalog,
+                                    "nfo_fut": nfo_fut,
+                                    "nfo_idx_fut": nfo_idx_fut,
+                                    "mcx_fut": mcx_fut,
+                                }
+                            ),
                             encoding="utf-8",
                         )
                     except Exception:
@@ -415,6 +457,8 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
 
             self._catalog_by_symbol = catalog
             self._nfo_fut_by_symbol = nfo_fut
+            self._nfo_idx_fut_by_symbol = nfo_idx_fut
+            self._mcx_fut_by_symbol = mcx_fut
             self._catalog_loaded_at = now_ts
 
     def _lookup_yahoo_company_names(self, query: str) -> list[tuple[str, str]]:
@@ -460,10 +504,65 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
 
         self._ensure_catalog_loaded()
         sym = upper
-        if lowered.startswith("in_"):
+        explicit_ex: str | None = None
+        if lowered.startswith("in_mcx_"):
+            explicit_ex = "MCX"
+            sym = lowered.removeprefix("in_mcx_").upper()
+        elif lowered.startswith("in_nfo_"):
+            explicit_ex = "NFO"
+            sym = lowered.removeprefix("in_nfo_").upper()
+        elif lowered.startswith("in_"):
             sym = lowered.removeprefix("in_").upper()
         elif ":" in upper:
-            sym = upper.split(":", 1)[1]
+            explicit_ex, sym = upper.split(":", 1)
+
+        # NFO Index Futures aliases (NIFTYFUT -> NIFTY, BANKNIFTYFUT -> BANKNIFTY)
+        nfo_alias = {"NIFTYFUT": "NIFTY", "BANKNIFTYFUT": "BANKNIFTY", "FINNIFTYFUT": "FINNIFTY"}
+        if explicit_ex == "NFO" or sym in nfo_alias:
+            base_idx = nfo_alias.get(sym, sym)
+            nfo_entry = self._nfo_idx_fut_by_symbol.get(base_idx)
+            if nfo_entry:
+                return Instrument(
+                    instrument_id=f"in_nfo_{base_idx.lower()}",
+                    market_code=MarketCode.IN,
+                    exchange_code=ExchangeCode.NFO,
+                    symbol=f"{base_idx}FUT",
+                    canonical_code=f"NFO:{base_idx}FUT",
+                    company_name=f"{base_idx} Futures ({nfo_entry['tsym']})",
+                    asset_type=AssetType.FUTURES.value,
+                    currency="INR",
+                    tick_size=Decimal("0.05"),
+                    lot_size=int(nfo_entry.get("lot") or 1),
+                    sector="Index Futures",
+                    provider_symbols={
+                        "angelone": nfo_entry["tok"],
+                        "angelone_symbol": nfo_entry["tsym"],
+                        "expiry_iso": str(nfo_entry.get("expiry_iso") or ""),
+                    },
+                )
+
+        # MCX Commodity Futures (GOLD, GOLDM, SILVER, CRUDEOIL, NATURALGAS, COPPER)
+        if explicit_ex == "MCX" or sym in self._mcx_fut_by_symbol:
+            mcx_entry = self._mcx_fut_by_symbol.get(sym)
+            if mcx_entry:
+                return Instrument(
+                    instrument_id=f"in_mcx_{sym.lower()}",
+                    market_code=MarketCode.IN,
+                    exchange_code=ExchangeCode.MCX,
+                    symbol=sym,
+                    canonical_code=f"MCX:{sym}",
+                    company_name=f"{sym} MCX Futures ({mcx_entry['tsym']})",
+                    asset_type=AssetType.COMMODITY.value,
+                    currency="INR",
+                    tick_size=Decimal(str(mcx_entry.get("tick") or "1.00")),
+                    lot_size=int(mcx_entry.get("lot") or 1),
+                    sector="MCX Commodities",
+                    provider_symbols={
+                        "angelone": mcx_entry["tok"],
+                        "angelone_symbol": mcx_entry["tsym"],
+                        "expiry_iso": str(mcx_entry.get("expiry_iso") or ""),
+                    },
+                )
 
         # Tata Motors demerged on NSE into TMPV (Passenger Vehicles) & TMCV (Commercial Vehicles)
         if sym == "TATAMOTORS":
@@ -572,6 +671,56 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             )
             seen_ids.add(inst_id)
 
+        # 4. Also search MCX Commodity Futures & NFO Index Futures
+        for base_idx, nfo_entry in self._nfo_idx_fut_by_symbol.items():
+            if len(matches) >= limit:
+                break
+            sym_fut = f"{base_idx}FUT"
+            inst_id = f"in_nfo_{base_idx.lower()}"
+            if inst_id not in seen_ids and (needle in sym_fut or needle in nfo_entry["tsym"].upper()):
+                matches.insert(
+                    0,
+                    Instrument(
+                        instrument_id=inst_id,
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.NFO,
+                        symbol=sym_fut,
+                        canonical_code=f"NFO:{sym_fut}",
+                        company_name=f"{base_idx} Futures ({nfo_entry['tsym']})",
+                        asset_type=AssetType.FUTURES.value,
+                        currency="INR",
+                        tick_size=Decimal("0.05"),
+                        lot_size=int(nfo_entry.get("lot") or 1),
+                        sector="Index Futures",
+                        provider_symbols={"angelone": nfo_entry["tok"], "angelone_symbol": nfo_entry["tsym"]},
+                    ),
+                )
+                seen_ids.add(inst_id)
+
+        for mcx_sym, mcx_entry in self._mcx_fut_by_symbol.items():
+            if len(matches) >= limit:
+                break
+            inst_id = f"in_mcx_{mcx_sym.lower()}"
+            if inst_id not in seen_ids and (needle in mcx_sym or needle in mcx_entry["tsym"].upper()):
+                matches.insert(
+                    0,
+                    Instrument(
+                        instrument_id=inst_id,
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.MCX,
+                        symbol=mcx_sym,
+                        canonical_code=f"MCX:{mcx_sym}",
+                        company_name=f"{mcx_sym} MCX Futures ({mcx_entry['tsym']})",
+                        asset_type=AssetType.COMMODITY.value,
+                        currency="INR",
+                        tick_size=Decimal(str(mcx_entry.get("tick") or "1.00")),
+                        lot_size=int(mcx_entry.get("lot") or 1),
+                        sector="MCX Commodities",
+                        provider_symbols={"angelone": mcx_entry["tok"], "angelone_symbol": mcx_entry["tsym"]},
+                    ),
+                )
+                seen_ids.add(inst_id)
+
         return matches[:limit]
 
     def get_quotes(
@@ -620,7 +769,11 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 if not tok:
                     continue
                 tokens_by_id[inst.instrument_id] = tok
-                ex_key = inst.exchange_code.value if inst.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE} else "NSE"
+                ex_key = (
+                    inst.exchange_code.value
+                    if inst.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE, ExchangeCode.NFO, ExchangeCode.MCX}
+                    else "NSE"
+                )
                 pair = (ex_key, tok)
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
@@ -929,7 +1082,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             to_ist = end_utc.astimezone(ist_tz).strftime("%Y-%m-%d %H:%M")
             ex_code = (
                 instrument.exchange_code.value
-                if instrument.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE}
+                if instrument.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE, ExchangeCode.NFO, ExchangeCode.MCX}
                 else "NSE"
             )
 

@@ -1291,3 +1291,160 @@ export const cancelSubscription = (reason?: string) =>
 export const fetchPaymentHistory = (limit = 50, offset = 0) =>
   apiFetch<PaymentHistoryResponse>(`/api/v1/payments/history?limit=${limit}&offset=${offset}`);
 
+// --- Pro Desk Analytics, AI Regime, Ensemble & Strategy Backtester ---
+export interface ProPreviousDayLevels {
+  session_date: string;
+  pdh: number;
+  pdl: number;
+  pdo: number;
+  pdc: number;
+}
+
+export interface ProZoneBox {
+  kind: "DEMAND" | "SUPPLY";
+  label: string;
+  status: "FRESH" | "IN_ZONE" | "BROKEN";
+  low: number;
+  high: number;
+  start_time: number;
+  end_time: number;
+}
+
+export interface ProTrendline {
+  kind: "SUPPORT" | "RESIST";
+  label: string;
+  t1: number;
+  v1: number;
+  t2: number;
+  v2: number;
+  touches: number;
+}
+
+export interface ProDeltaPoint {
+  time: number;
+  delta: number;
+  cum_delta: number;
+  is_positive: boolean;
+}
+
+export interface ProReversalLevel {
+  kind: "BUY_REV" | "SELL_REV";
+  label: string;
+  price: number;
+}
+
+export interface ProAnalyticsBundle {
+  regime: {
+    regime_name: string;
+    volatility_level: "LOW" | "MEDIUM" | "HIGH";
+    volatility_pct: number;
+    volatility_percentile: number;
+    trend_direction: "BULLISH" | "BEARISH" | "SIDEWAYS";
+    trend_strength: number;
+    price_action: string;
+    optimal_strategies: string[];
+    confidence_score: number;
+  };
+  ensemble: {
+    direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+    confidence_pct: number;
+    bull_votes: number;
+    bear_votes: number;
+    voters: Array<{ name: string; vote: "BULL" | "BEAR" | "NEUTRAL"; detail: string }>;
+    suggested_stop: number | null;
+    suggested_target: number | null;
+  };
+  previous_day: ProPreviousDayLevels | null;
+  vwap: number | null;
+  vwap_series: Array<{ time: number; value: number }>;
+  institutional_candles: Array<{
+    time: number;
+    kind: "OPEN_HIGH" | "OPEN_LOW" | "BULL_MARUBOZU" | "BEAR_MARUBOZU";
+    price: number;
+  }>;
+  institutional_counts: {
+    open_high: number;
+    open_low: number;
+    bear_marubozu: number;
+    bull_marubozu: number;
+  };
+  zones: ProZoneBox[];
+  trendlines: ProTrendline[];
+  sweeps: Array<{ time: number; kind: "BULL_SWEEP" | "BEAR_SWEEP"; price: number; label: string }>;
+  reversals: ProReversalLevel[];
+  delta_tape: ProDeltaPoint[];
+  session_cum_delta: number;
+  last_candle_delta: number;
+  live_price: number;
+}
+
+export interface InstrumentProAnalyticsResponse {
+  instrument: InstrumentSummary;
+  timeframe: string;
+  source_provider: string;
+  bar_count: number;
+  data_freshness: DataFreshness;
+  live_quote: LiveQuoteSnapshot | null;
+  bars: OHLCVBarItem[];
+  pro_analytics: ProAnalyticsBundle;
+}
+
+export interface BacktestResult {
+  strategy: string;
+  bars_tested: number;
+  initial_capital: number;
+  final_equity: number;
+  total_return_pct: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  sharpe_ratio: number;
+  expectancy_r: number;
+  total_trades: number;
+  winning_trades: number;
+  losing_trades: number;
+  equity_curve: Array<{ time: number; equity: number }>;
+  trades: Array<{
+    side: "BUY" | "SELL";
+    entry_time: string;
+    exit_time: string;
+    entry_price: number;
+    exit_price: number;
+    pnl: number;
+    r_multiple: number;
+    outcome: string;
+  }>;
+}
+
+export interface InstrumentBacktestResponse {
+  instrument: InstrumentSummary;
+  timeframe: string;
+  source_provider: string;
+  backtest: BacktestResult;
+}
+
+export const fetchInstrumentProAnalytics = (
+  instrumentId: string,
+  timeframe: ChartTimeframe = "5m"
+) =>
+  apiFetch<InstrumentProAnalyticsResponse>(
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/pro-analytics?timeframe=${timeframe}`
+  );
+
+export const runInstrumentBacktest = (
+  instrumentId: string,
+  payload: {
+    strategy: "ensemble" | "ema_trend" | "rsi_momentum" | "orb_breakout";
+    timeframe: ChartTimeframe;
+    initial_capital: number;
+    risk_per_trade_pct: number;
+  }
+) =>
+  apiFetch<InstrumentBacktestResponse>(
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/backtest`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+
