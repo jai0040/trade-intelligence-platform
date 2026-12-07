@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   Bell,
   BookOpen,
   Bot,
+  ChevronRight,
   CreditCard,
   Globe,
   Layers,
@@ -19,6 +20,8 @@ import {
   Menu,
   Moon,
   Newspaper,
+  Pin,
+  PinOff,
   Radar,
   Search,
   Settings,
@@ -132,6 +135,9 @@ export function AppShell({
 }: AppShellProps) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState(false);
+  const closeSidebarTimerRef = useRef<number | null>(null);
   const [complianceModalOpen, setComplianceModalOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [clocks, setClocks] = useState<{ ist: string; et: string }>({
@@ -182,12 +188,44 @@ export function AppShell({
     return !item.adminOnly || user?.role === "super_admin" || user?.role === "admin";
   });
 
+  const openSidebar = () => {
+    if (closeSidebarTimerRef.current !== null) {
+      window.clearTimeout(closeSidebarTimerRef.current);
+      closeSidebarTimerRef.current = null;
+    }
+    setSidebarOpen(true);
+  };
+
+  const scheduleCloseSidebar = () => {
+    if (sidebarPinned) return;
+    if (closeSidebarTimerRef.current !== null) {
+      window.clearTimeout(closeSidebarTimerRef.current);
+    }
+    closeSidebarTimerRef.current = window.setTimeout(() => {
+      closeSidebarTimerRef.current = null;
+      setSidebarOpen(false);
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (closeSidebarTimerRef.current !== null) {
+        window.clearTimeout(closeSidebarTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isSidebarVisible = sidebarPinned || sidebarOpen;
+
   const handleNavSelect = (id: NavSectionId) => {
     triggerGoldSweepBeam();
     onNavChange(id);
     if (id === "india-market") onMarketScopeChange("IN");
     if (ENABLE_US_MARKET && id === "us-market") onMarketScopeChange("US");
     setMobileMenuOpen(false);
+    if (!sidebarPinned) {
+      setSidebarOpen(false);
+    }
   };
 
   return (
@@ -202,9 +240,35 @@ export function AppShell({
         />
       </div>
 
+      {/* Desktop Left-Edge Hover Sensor + Arrow Handle (when Auto-Hide active) */}
+      {!sidebarPinned && !isSidebarVisible && (
+        <div
+          onMouseEnter={openSidebar}
+          onClick={openSidebar}
+          title="Hover or click to open MoneyWell menu"
+          className="hidden lg:flex fixed left-0 top-[30px] bottom-0 w-4 z-40 items-center cursor-pointer group"
+        >
+          <div className="h-20 w-3.5 rounded-r-xl border border-l-0 border-accent/45 bg-card/75 backdrop-blur-md flex items-center justify-center text-accent shadow-lg transition-all duration-200 group-hover:w-5 group-hover:bg-accent/20">
+            <ChevronRight className="h-3.5 w-3.5" />
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-1 min-h-0 relative z-10">
-        {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col border-r border-border bg-card/40 backdrop-blur-md relative z-10">
+        {/* Desktop Auto-Hide / Pinnable Sidebar */}
+        <aside
+          onMouseEnter={openSidebar}
+          onMouseLeave={scheduleCloseSidebar}
+          className={cn(
+            "hidden lg:flex lg:w-64 lg:flex-col border-r border-border backdrop-blur-xl transition-transform duration-300 ease-out",
+            sidebarPinned
+              ? "relative z-20 bg-card/45"
+              : cn(
+                  "fixed left-0 top-[29px] bottom-0 z-40 bg-card/85 shadow-2xl shadow-black/50",
+                  isSidebarVisible ? "translate-x-0" : "-translate-x-full pointer-events-none"
+                )
+          )}
+        >
         <div className="h-16 px-4 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -219,6 +283,18 @@ export function AppShell({
               </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarPinned((p) => !p);
+              setSidebarOpen(true);
+            }}
+            title={sidebarPinned ? "Auto-hide sidebar on mouse leave" : "Pin sidebar open"}
+            aria-label={sidebarPinned ? "Unpin sidebar" : "Pin sidebar"}
+            className="p-1.5 rounded-md border border-border/70 text-muted-foreground hover:text-accent hover:border-accent/40 transition-colors shrink-0"
+          >
+            {sidebarPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+          </button>
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
@@ -365,6 +441,24 @@ export function AppShell({
             >
               <Menu className="h-4 w-4" />
             </button>
+
+            {!sidebarPinned && (
+              <button
+                type="button"
+                onMouseEnter={openSidebar}
+                onClick={() => setSidebarOpen((v) => !v)}
+                className="hidden lg:inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-border/80 bg-background/40 hover:border-accent/50 transition-colors"
+                title="Hover or click to open navigation sidebar"
+              >
+                <img
+                  src="/moneywell-logo.jpg"
+                  alt="MoneyWell AI Dashboard"
+                  className="h-6 w-6 rounded-full object-cover ring-1 ring-amber-500/40"
+                />
+                <span className="text-xs font-semibold tracking-tight">MoneyWell AI</span>
+                <ChevronRight className="h-3.5 w-3.5 text-accent" />
+              </button>
+            )}
 
             {/* Persistent Market Switcher */}
             {ENABLE_US_MARKET ? (
