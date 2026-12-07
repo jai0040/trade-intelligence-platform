@@ -59,10 +59,9 @@ const TV_INTERVAL_MAP: Record<ChartTimeframe, string> = {
 
 export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const canEmbedTradingView = ENABLE_US_MARKET && signal.market_code === "US";
-  const { containerRef: metricsRef, progress: metricsProgress } = useAnimatedProgress(
-    `${signal.instrument_id}-${signal.generated_at_utc}`,
-    900
-  );
+  const animKey = `${signal.instrument_id}-${signal.generated_at_utc}`;
+  const { containerRef: qualityRef, progress: qualityProgress } = useAnimatedProgress(animKey, 900);
+  const { containerRef: tmRef, progress: tmProgress } = useAnimatedProgress(animKey, 900);
   const [chartView, setChartView] = useState<"levels" | "tradingview">("levels");
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
   const [bars, setBars] = useState<OHLCVBarItem[]>([]);
@@ -499,14 +498,14 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
           </section>
 
           {/* BELOW GRAPH: Setup Quality Score & Time Machine Diagnostics */}
-          <div ref={metricsRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
             {/* Setup Quality Score Card */}
-            <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
+            <section ref={qualityRef} className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Setup Quality Score</h3>
                 <div className="flex items-baseline gap-1">
                   <span className="text-2xl font-mono font-bold tabular-nums text-accent">
-                    <AnimatedMetricValue value={signal.confidence_score} progress={metricsProgress} />
+                    <AnimatedMetricValue value={signal.confidence_score} progress={qualityProgress} />
                   </span>
                   <span className="text-xs text-muted-foreground font-mono">/100</span>
                 </div>
@@ -515,7 +514,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
               <div className="space-y-2.5 pt-1">
                 {Object.entries(signal.confidence_breakdown?.components ?? {}).map(([key, comp]) => {
                   const pct = Math.min(100, Math.max(0, (comp.score / comp.max) * 100));
-                  const animatedPct = pct * metricsProgress;
+                  const animatedPct = pct * qualityProgress;
                   return (
                     <div key={key} className="space-y-1 text-xs">
                       <div className="flex justify-between font-mono tabular-nums">
@@ -523,7 +522,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                           {key.replaceAll("_", " ")}
                         </span>
                         <span className="font-semibold">
-                          <AnimatedMetricValue value={comp.score} progress={metricsProgress} />/{comp.max}
+                          <AnimatedMetricValue value={comp.score} progress={qualityProgress} />/{comp.max}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-muted overflow-hidden">
@@ -539,32 +538,32 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
             </section>
 
             {/* Time Machine Diagnostics */}
-            <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
+            <section ref={tmRef} className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
               <h3 className="text-sm font-semibold">Time Machine Diagnostics</h3>
               {tm ? (
                 <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">MC Target Reach</div>
                     <div className="text-lg font-bold text-emerald-400 mt-0.5">
-                      <AnimatedMetricValue value={tm.mc_target_hit_prob_pct} progress={metricsProgress} />%
+                      <AnimatedMetricValue value={tm.mc_target_hit_prob_pct} progress={tmProgress} />%
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">MC Stop Hit</div>
                     <div className="text-lg font-bold text-red-400 mt-0.5">
-                      <AnimatedMetricValue value={tm.mc_stop_hit_prob_pct} progress={metricsProgress} />%
+                      <AnimatedMetricValue value={tm.mc_stop_hit_prob_pct} progress={tmProgress} />%
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">Expected R</div>
                     <div className="text-lg font-bold mt-0.5">
-                      <AnimatedMetricValue value={tm.expected_r_multiple} progress={metricsProgress} />R
+                      <AnimatedMetricValue value={tm.expected_r_multiple} progress={tmProgress} />R
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">Session 5m Bars</div>
                     <div className="text-lg font-bold mt-0.5">
-                      <AnimatedMetricValue value={tm.session_5m_bars_used} progress={metricsProgress} /> bars
+                      <AnimatedMetricValue value={tm.session_5m_bars_used} progress={tmProgress} /> bars
                     </div>
                   </div>
                 </div>

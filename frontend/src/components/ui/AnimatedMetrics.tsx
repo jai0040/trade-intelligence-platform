@@ -8,7 +8,7 @@ import React, { useEffect, useState } from "react";
  * progress via requestAnimationFrame once visible.
  */
 export function useAnimatedProgress(resetKey?: string | number, durationMs = 900) {
-  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+  const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
   const [inView, setInView] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -24,12 +24,17 @@ export function useAnimatedProgress(resetKey?: string | number, durationMs = 900
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting) {
           setInView(true);
-          observer.disconnect();
+        } else {
+          // Reset cleanly when scrolled out of view so scrolling back down replays 0 -> target
+          setInView(false);
+          setProgress(0);
         }
       },
-      { threshold: 0.12 }
+      { threshold: 0.08 }
     );
 
     observer.observe(containerEl);
