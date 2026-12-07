@@ -38,6 +38,7 @@ import {
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { ModalPortal } from "@/components/ui/ModalPortal";
+import { AnimatedMetricValue, useAnimatedProgress } from "@/components/ui/AnimatedMetrics";
 
 interface SignalDetailPanelProps {
   signal: TradingSignalItem;
@@ -58,6 +59,10 @@ const TV_INTERVAL_MAP: Record<ChartTimeframe, string> = {
 
 export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const canEmbedTradingView = ENABLE_US_MARKET && signal.market_code === "US";
+  const { containerRef: metricsRef, progress: metricsProgress } = useAnimatedProgress(
+    `${signal.instrument_id}-${signal.generated_at_utc}`,
+    900
+  );
   const [chartView, setChartView] = useState<"levels" | "tradingview">("levels");
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
   const [bars, setBars] = useState<OHLCVBarItem[]>([]);
@@ -494,14 +499,14 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
           </section>
 
           {/* BELOW GRAPH: Setup Quality Score & Time Machine Diagnostics */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div ref={metricsRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
             {/* Setup Quality Score Card */}
             <section className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm h-full">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Setup Quality Score</h3>
                 <div className="flex items-baseline gap-1">
-                  <span className="text-2xl font-mono font-bold text-accent">
-                    {signal.confidence_score}
+                  <span className="text-2xl font-mono font-bold tabular-nums text-accent">
+                    <AnimatedMetricValue value={signal.confidence_score} progress={metricsProgress} />
                   </span>
                   <span className="text-xs text-muted-foreground font-mono">/100</span>
                 </div>
@@ -509,19 +514,23 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
               <p className="text-[11px] text-muted-foreground">{signal.confidence_label}</p>
               <div className="space-y-2.5 pt-1">
                 {Object.entries(signal.confidence_breakdown?.components ?? {}).map(([key, comp]) => {
-                  const pct = Math.min(100, Math.round((comp.score / comp.max) * 100));
+                  const pct = Math.min(100, Math.max(0, (comp.score / comp.max) * 100));
+                  const animatedPct = pct * metricsProgress;
                   return (
                     <div key={key} className="space-y-1 text-xs">
-                      <div className="flex justify-between font-mono">
+                      <div className="flex justify-between font-mono tabular-nums">
                         <span className="capitalize text-muted-foreground">
                           {key.replaceAll("_", " ")}
                         </span>
                         <span className="font-semibold">
-                          {comp.score}/{comp.max}
+                          <AnimatedMetricValue value={comp.score} progress={metricsProgress} />/{comp.max}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                        <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${pct}%` }} />
+                        <div
+                          className="h-full bg-accent rounded-full shadow-[0_0_8px_rgba(212,175,55,0.45)]"
+                          style={{ width: `${animatedPct}%` }}
+                        />
                       </div>
                     </div>
                   );
@@ -537,22 +546,26 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">MC Target Reach</div>
                     <div className="text-lg font-bold text-emerald-400 mt-0.5">
-                      {tm.mc_target_hit_prob_pct}%
+                      <AnimatedMetricValue value={tm.mc_target_hit_prob_pct} progress={metricsProgress} />%
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">MC Stop Hit</div>
                     <div className="text-lg font-bold text-red-400 mt-0.5">
-                      {tm.mc_stop_hit_prob_pct}%
+                      <AnimatedMetricValue value={tm.mc_stop_hit_prob_pct} progress={metricsProgress} />%
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">Expected R</div>
-                    <div className="text-lg font-bold mt-0.5">{tm.expected_r_multiple}R</div>
+                    <div className="text-lg font-bold mt-0.5">
+                      <AnimatedMetricValue value={tm.expected_r_multiple} progress={metricsProgress} />R
+                    </div>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40">
                     <div className="text-muted-foreground text-[11px]">Session 5m Bars</div>
-                    <div className="text-lg font-bold mt-0.5">{tm.session_5m_bars_used} bars</div>
+                    <div className="text-lg font-bold mt-0.5">
+                      <AnimatedMetricValue value={tm.session_5m_bars_used} progress={metricsProgress} /> bars
+                    </div>
                   </div>
                 </div>
               ) : (
