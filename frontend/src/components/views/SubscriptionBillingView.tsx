@@ -31,6 +31,7 @@ import {
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { fetchSwrDeduped, getSwrCached } from "@/lib/swrCache";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 interface SubscriptionBillingViewProps {
   user: UserProfile | null;
@@ -521,8 +522,14 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
 
       {/* Checkout Session Modal */}
       {checkoutResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-          <div className="rounded-xl border border-border bg-card p-6 max-w-lg w-full space-y-5 shadow-2xl animate-in fade-in zoom-in-95">
+        <ModalPortal isOpen={!!checkoutResult} onClose={() => setCheckoutResult(null)}>
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCheckoutResult(null);
+            }}
+          >
+            <div className="rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl p-6 max-w-lg w-full space-y-5 shadow-2xl mw-modal-enter">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-base font-bold flex items-center gap-2">
@@ -593,13 +600,20 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
               )}
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* Cancellation Confirmation Dialog */}
       {showCancelConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-          <div className="rounded-xl border border-border bg-card p-6 max-w-md w-full space-y-4 shadow-2xl">
+        <ModalPortal isOpen={showCancelConfirm} onClose={() => setShowCancelConfirm(false)}>
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowCancelConfirm(false);
+            }}
+          >
+            <div className="rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl p-6 max-w-md w-full space-y-4 shadow-2xl mw-modal-enter">
             <h3 className="text-base font-bold text-rose-400 flex items-center gap-2">
               <AlertCircle className="w-5 h-5" />
               Confirm Subscription Cancellation
@@ -649,7 +663,8 @@ export function SubscriptionBillingView({ user, onRefresh }: SubscriptionBilling
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

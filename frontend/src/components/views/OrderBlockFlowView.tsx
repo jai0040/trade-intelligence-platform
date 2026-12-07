@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
 import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 interface OrderBlockFlowViewProps {
   marketScope: MarketScope;
@@ -910,8 +911,14 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
 
       {/* Full Unlocked Stock Order-Block & Depth Inspection Modal */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-4 my-auto">
+        <ModalPortal isOpen={!!selectedItem} onClose={() => setSelectedItem(null)}>
+          <div
+            className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelectedItem(null);
+            }}
+          >
+            <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl shadow-[0_0_50px_-12px_rgba(212,175,55,0.28)] p-5 space-y-4 mw-modal-enter">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1021,7 +1028,8 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
               )}
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

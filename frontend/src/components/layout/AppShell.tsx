@@ -150,14 +150,14 @@ export function AppShell({
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
-  // Global Ctrl+K Quick Search shortcut
+  // Global Ctrl+K Quick Search shortcut & Escape for mobile drawer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setQuickSearchOpen((v) => !v);
       } else if (e.key === "Escape") {
-        setQuickSearchOpen(false);
+        setMobileMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);

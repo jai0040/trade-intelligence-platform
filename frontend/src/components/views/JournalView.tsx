@@ -27,6 +27,7 @@ import {
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { fetchSwrDeduped, getSwrCached, invalidateSwrPrefix } from "@/lib/swrCache";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 const PRESET_EMOTIONS = [
   "FOLLOWED_PLAN",
@@ -608,11 +609,17 @@ export function JournalView() {
 
       {/* Close Trade Modal */}
       {closingEntry && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form
-            onSubmit={handleCloseTrade}
-            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 space-y-4 shadow-xl"
+        <ModalPortal isOpen={!!closingEntry} onClose={() => setClosingEntry(null)}>
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 backdrop-blur-md p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setClosingEntry(null);
+            }}
           >
+            <form
+              onSubmit={handleCloseTrade}
+              className="w-full max-w-md rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl p-6 space-y-4 shadow-2xl mw-modal-enter"
+            >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold">Record Trade Exit</h3>
               <button
@@ -682,7 +689,8 @@ export function JournalView() {
               </button>
             </div>
           </form>
-        </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
 import { searchInstruments, type InstrumentSummary } from "@/lib/api";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 interface CommandQuickSearchModalProps {
   isOpen: boolean;
@@ -60,13 +61,14 @@ export function CommandQuickSearchModal({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center pt-20 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="mw-modal-enter w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+    <ModalPortal isOpen={isOpen} onClose={onClose}>
+      <div
+        className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-md flex items-start justify-center pt-20 p-4"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="mw-modal-enter w-full max-w-lg rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl shadow-2xl overflow-hidden">
         <div className="p-3 border-b border-border flex items-center gap-2.5">
           <Search className="h-4 w-4 text-accent shrink-0" />
           <input
@@ -131,6 +133,7 @@ export function CommandQuickSearchModal({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 interface ComplianceModalProps {
   isOpen: boolean;
@@ -27,8 +28,14 @@ export function ComplianceModal({ isOpen, onClose }: ComplianceModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-      <div className="rounded-xl border border-border bg-card max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
+    <ModalPortal isOpen={isOpen} onClose={onClose}>
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-md"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="rounded-2xl border border-amber-500/25 bg-card/95 backdrop-blur-xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl mw-modal-enter">
         {/* Header */}
         <div className="p-4 border-b border-border flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -222,6 +229,7 @@ export function ComplianceModal({ isOpen, onClose }: ComplianceModalProps) {
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

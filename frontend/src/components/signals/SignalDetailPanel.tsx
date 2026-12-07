@@ -21,7 +21,7 @@ const CandlestickSignalChart = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">
+      <div className="h-[460px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">
         Loading interactive chart...
       </div>
     ),
@@ -37,6 +37,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 
 interface SignalDetailPanelProps {
   signal: TradingSignalItem;
@@ -171,13 +172,14 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const liveChangePct = liveQuote ? Number(liveQuote.change_pct) : 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-2 sm:p-4 lg:p-5"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-[1440px] max-h-[95vh] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <ModalPortal onClose={onClose}>
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 backdrop-blur-md p-2 sm:p-4"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="w-full max-w-[96vw] xl:max-w-[1560px] max-h-[92vh] bg-card/95 backdrop-blur-xl border border-amber-500/25 rounded-2xl shadow-[0_0_50px_-12px_rgba(212,175,55,0.28)] flex flex-col overflow-hidden mw-modal-enter">
         {/* Sticky Header */}
         <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-3.5 bg-card/70 backdrop-blur-sm shrink-0">
           <div className="flex items-center gap-3 flex-wrap">
@@ -226,10 +228,14 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg border border-border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+              title="Close popup (Esc)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
               aria-label="Close signal details"
             >
-              <X className="h-5 w-5" />
+              <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                Esc
+              </span>
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -449,15 +455,15 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                 <TradingViewWidget
                   key={`${signal.canonical_code}-${timeframe}`}
                   symbol={signal.canonical_code}
-                  height={560}
+                  height={460}
                   interval={TV_INTERVAL_MAP[timeframe]}
                 />
               ) : barsLoading ? (
-                <div className="h-[560px] flex items-center justify-center text-xs text-muted-foreground bg-card rounded-xl border border-border">
+                <div className="h-[460px] flex items-center justify-center text-xs text-muted-foreground bg-card rounded-xl border border-border">
                   Loading live OHLCV candles...
                 </div>
               ) : barsError ? (
-                <div className="h-[560px] flex items-center justify-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-card rounded-xl border border-border">
+                <div className="h-[460px] flex items-center justify-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-card rounded-xl border border-border">
                   <AlertCircle className="h-4 w-4" />
                   <span>{barsError}</span>
                 </div>
@@ -470,7 +476,7 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                   stopLoss={Number(signal.stop_loss)}
                   targetPrice={Number(signal.target_price)}
                   currency={signal.currency}
-                  height={560}
+                  height={460}
                   isLive={true}
                 />
               )}
@@ -700,5 +706,6 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }
