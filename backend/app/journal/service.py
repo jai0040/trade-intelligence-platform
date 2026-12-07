@@ -189,13 +189,29 @@ def update_entry(
 ) -> UserTradingJournal:
     entry = get_entry_or_404(db, user_id=user_id, entry_id=entry_id)
 
-    if payload.exit_price is not None:
+    if payload.side is not None:
+        entry.side = payload.side
+    if payload.entry_price is not None:
+        entry.entry_price = payload.entry_price
+    if payload.quantity is not None:
+        entry.quantity = payload.quantity
+    if payload.currency is not None:
+        entry.currency = payload.currency
+
+    if payload.clear_exit:
+        entry.exit_price = None
+        entry.exited_at_utc = None
+        entry.realized_pnl = None
+    elif payload.exit_price is not None:
         entry.exit_price = payload.exit_price
-        entry.realized_pnl = calculate_realized_pnl(
-            entry.side, entry.entry_price, entry.exit_price, entry.quantity
-        )
         if entry.exited_at_utc is None and payload.exited_at_utc is None:
             entry.exited_at_utc = datetime.now(timezone.utc)
+
+    # Recompute realized P&L whenever trade parameters are open/closed or edited
+    entry.realized_pnl = calculate_realized_pnl(
+        entry.side, entry.entry_price, entry.exit_price, entry.quantity
+    )
+
     if payload.planned_stop is not None:
         entry.planned_stop = payload.planned_stop
     if payload.planned_target is not None:
@@ -204,7 +220,7 @@ def update_entry(
         entry.emotions_tags = [t.strip().upper() for t in payload.emotions_tags if t.strip()]
     if payload.notes is not None:
         entry.notes = payload.notes
-    if payload.exited_at_utc is not None:
+    if payload.exited_at_utc is not None and not payload.clear_exit:
         entry.exited_at_utc = payload.exited_at_utc
 
     db.commit()

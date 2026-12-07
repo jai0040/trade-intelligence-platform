@@ -5,6 +5,7 @@ import { Filter, Search } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import type { ScannerHit, TradingSignalItem } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
+import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 interface ScannerAndSignalsViewProps {
   mode: "scanner" | "opportunities";
@@ -126,21 +127,22 @@ export function ScannerAndSignalsView({
             ))}
           </div>
 
-          <select
+          <MoneyWellSelect
             value={strategyFilter}
-            onChange={(e) => {
-              setStrategyFilter(e.target.value);
+            onChange={(val) => {
+              setStrategyFilter(val);
               setPage(1);
             }}
-            className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
-          >
-            <option value="ALL">Strategy: All Setups</option>
-            <option value="ema_trend">EMA Trend &amp; Momentum</option>
-            <option value="orb_15m">ORB 15m Breakout</option>
-            <option value="20d_breakout">20D Breakout</option>
-            <option value="reclaim_20sma">Reclaim 20 SMA</option>
-            <option value="bull_flag">Bull Flag</option>
-          </select>
+            ariaLabel="Filter by strategy"
+            options={[
+              { value: "ALL", label: "Strategy: All Setups" },
+              { value: "ema_trend", label: "EMA Trend & Momentum" },
+              { value: "orb_15m", label: "ORB 15m Breakout" },
+              { value: "20d_breakout", label: "20D Breakout" },
+              { value: "reclaim_20sma", label: "Reclaim 20 SMA" },
+              { value: "bull_flag", label: "Bull Flag" },
+            ]}
+          />
 
           {mode === "scanner" && (
             <button
@@ -161,15 +163,16 @@ export function ScannerAndSignalsView({
           )}
 
           {mode === "opportunities" && (
-            <select
+            <MoneyWellSelect
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as "confidence" | "rr" | "symbol")}
-              className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
-            >
-              <option value="confidence">Sort: Quality Score</option>
-              <option value="rr">Sort: Risk/Reward</option>
-              <option value="symbol">Sort: Symbol A-Z</option>
-            </select>
+              onChange={(val) => setSortBy(val as "confidence" | "rr" | "symbol")}
+              ariaLabel="Sort opportunities"
+              options={[
+                { value: "confidence", label: "Sort: Quality Score" },
+                { value: "rr", label: "Sort: Risk/Reward" },
+                { value: "symbol", label: "Sort: Symbol A-Z" },
+              ]}
+            />
           )}
         </div>
       </div>

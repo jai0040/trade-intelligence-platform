@@ -55,6 +55,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 type AdminTab = "overview" | "users" | "workflows" | "providers" | "plans" | "audit" | "killswitch";
 
@@ -570,16 +571,18 @@ export function SuperAdminView() {
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-card text-xs outline-none focus:border-accent"
               />
             </div>
-            <select
+            <MoneyWellSelect
               value={userRoleFilter}
-              onChange={(e) => setUserRoleFilter(e.target.value)}
-              className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-mono"
-            >
-              <option value="">All Roles</option>
-              <option value="super_admin">Super Admin</option>
-              <option value="admin">Admin</option>
-              <option value="subscriber">Subscriber</option>
-            </select>
+              onChange={setUserRoleFilter}
+              className="font-mono"
+              ariaLabel="Filter users by role"
+              options={[
+                { value: "", label: "All Roles" },
+                { value: "super_admin", label: "Super Admin" },
+                { value: "admin", label: "Admin" },
+                { value: "subscriber", label: "Subscriber" },
+              ]}
+            />
             <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px] font-mono">
               {(
                 [
@@ -691,53 +694,58 @@ export function SuperAdminView() {
 
                 <div>
                   <label className="text-muted-foreground block mb-1">Role</label>
-                  <select
+                  <MoneyWellSelect
                     value={newUserRole}
-                    onChange={(e) =>
-                      setNewUserRole(e.target.value as "subscriber" | "admin" | "super_admin")
+                    onChange={(val) =>
+                      setNewUserRole(val as "subscriber" | "admin" | "super_admin")
                     }
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
-                  >
-                    <option value="subscriber">Subscriber (Signals User)</option>
-                    <option value="admin">Admin</option>
-                    <option value="super_admin">Super Admin</option>
-                  </select>
+                    className="w-full py-2 font-mono"
+                    ariaLabel="New user role"
+                    options={[
+                      { value: "subscriber", label: "Subscriber (Signals User)" },
+                      { value: "admin", label: "Admin" },
+                      { value: "super_admin", label: "Super Admin" },
+                    ]}
+                  />
                 </div>
 
                 <div>
                   <label className="text-muted-foreground block mb-1">Initial Subscription Plan</label>
-                  <select
+                  <MoneyWellSelect
                     value={newUserPlanCode}
-                    onChange={(e) => setNewUserPlanCode(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
-                  >
-                    <option value="">No plan (assign later)</option>
-                    {plans.map((pl) => (
-                      <option key={pl.code} value={pl.code}>
-                        {pl.name} ({pl.currency} {pl.price_amount})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setNewUserPlanCode}
+                    className="w-full py-2 font-mono"
+                    ariaLabel="Initial subscription plan"
+                    options={[
+                      { value: "", label: "No plan (assign later)" },
+                      ...plans.map((pl) => ({
+                        value: pl.code,
+                        label: `${pl.name} (${pl.currency} ${pl.price_amount})`,
+                      })),
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-muted-foreground block mb-1">Region</label>
-                    <select
+                    <MoneyWellSelect
                       value={newUserCountry}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setNewUserCountry(
-                          e.target.value as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU"
+                          val as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU"
                         )
                       }
-                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent"
-                    >
-                      <option value="IN">IN (India)</option>
-                      {ENABLE_US_MARKET && <option value="US">US</option>}
-                      <option value="GB">GB</option>
-                      <option value="SG">SG</option>
-                      <option value="AE">AE</option>
-                    </select>
+                      className="w-full py-2 font-mono"
+                      ariaLabel="New user region"
+                      options={[
+                        { value: "IN", label: "IN (India)" },
+                        ...(ENABLE_US_MARKET ? [{ value: "US", label: "US" }] : []),
+                        { value: "GB", label: "GB" },
+                        { value: "SG", label: "SG" },
+                        { value: "AE", label: "AE" },
+                      ]}
+                    />
                   </div>
                   <div>
                     <label className="text-muted-foreground block mb-1">Access Days</label>
@@ -873,38 +881,42 @@ export function SuperAdminView() {
                 </div>
                 <div>
                   <label className="text-muted-foreground block mb-1">Role</label>
-                  <select
+                  <MoneyWellSelect
                     value={editRole}
-                    onChange={(e) =>
-                      setEditRole(e.target.value as "subscriber" | "admin" | "super_admin")
+                    onChange={(val) =>
+                      setEditRole(val as "subscriber" | "admin" | "super_admin")
                     }
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono outline-none focus:border-accent"
-                  >
-                    <option value="subscriber">Subscriber (Signals User)</option>
-                    <option value="admin">Admin</option>
-                    <option value="super_admin">Super Admin</option>
-                  </select>
+                    className="w-full py-2 font-mono"
+                    ariaLabel="Edit user role"
+                    options={[
+                      { value: "subscriber", label: "Subscriber (Signals User)" },
+                      { value: "admin", label: "Admin" },
+                      { value: "super_admin", label: "Super Admin" },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className="text-muted-foreground block mb-1">Region</label>
-                  <select
+                  <MoneyWellSelect
                     value={editCountry}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setEditCountry(
-                        e.target.value as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER"
+                        val as "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER"
                       )
                     }
-                    className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent"
-                  >
-                    <option value="IN">IN (India)</option>
-                    {ENABLE_US_MARKET && <option value="US">US</option>}
-                    <option value="GB">GB</option>
-                    <option value="SG">SG</option>
-                    <option value="AE">AE</option>
-                    <option value="CA">CA</option>
-                    <option value="AU">AU</option>
-                    <option value="OTHER">OTHER</option>
-                  </select>
+                    className="w-full py-2 font-mono"
+                    ariaLabel="Edit user region"
+                    options={[
+                      { value: "IN", label: "IN (India)" },
+                      ...(ENABLE_US_MARKET ? [{ value: "US", label: "US" }] : []),
+                      { value: "GB", label: "GB" },
+                      { value: "SG", label: "SG" },
+                      { value: "AE", label: "AE" },
+                      { value: "CA", label: "CA" },
+                      { value: "AU", label: "AU" },
+                      { value: "OTHER", label: "OTHER" },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1034,17 +1046,16 @@ export function SuperAdminView() {
                 <div className="text-[11px] text-emerald-400 font-semibold uppercase mb-1">
                   Grant / Renew Plan for {assigningUser.email}
                 </div>
-                <select
+                <MoneyWellSelect
                   value={assignPlanCode}
-                  onChange={(e) => setAssignPlanCode(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 font-mono"
-                >
-                  {plans.map((pl) => (
-                    <option key={pl.code} value={pl.code}>
-                      {pl.name} ({pl.currency} {pl.price_amount})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setAssignPlanCode}
+                  className="w-full font-mono"
+                  ariaLabel="Assign subscription plan"
+                  options={plans.map((pl) => ({
+                    value: pl.code,
+                    label: `${pl.name} (${pl.currency} ${pl.price_amount})`,
+                  }))}
+                />
               </div>
               <div className="w-28">
                 <label className="text-[11px] text-muted-foreground block mb-1">Days</label>
@@ -1362,14 +1373,16 @@ export function SuperAdminView() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-muted-foreground block mb-1">Currency</label>
-                <select
+                <MoneyWellSelect
                   value={newPlanCurrency}
-                  onChange={(e) => setNewPlanCurrency(e.target.value as "INR" | "USD")}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono"
-                >
-                  <option value="INR">INR (₹)</option>
-                  <option value="USD">USD ($)</option>
-                </select>
+                  onChange={(val) => setNewPlanCurrency(val as "INR" | "USD")}
+                  className="w-full font-mono"
+                  ariaLabel="New plan currency"
+                  options={[
+                    { value: "INR", label: "INR (₹)" },
+                    { value: "USD", label: "USD ($)" },
+                  ]}
+                />
               </div>
               <div>
                 <label className="text-[11px] text-muted-foreground block mb-1">Price Amount</label>

@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
+import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 interface WatchlistViewProps {
   watchlists: Watchlist[];
@@ -142,15 +143,17 @@ export function WatchlistView({ watchlists, onRefresh, onInspectSymbol }: Watchl
           className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs outline-none focus:border-accent"
         />
         {ENABLE_US_MARKET ? (
-          <select
+          <MoneyWellSelect
             value={scope}
-            onChange={(e) => setScope(e.target.value as "ALL" | "IN" | "US")}
-            className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
-          >
-            <option value="ALL">All Markets</option>
-            <option value="IN">India (NSE/BSE)</option>
-            <option value="US">US (NASDAQ/NYSE)</option>
-          </select>
+            onChange={(val) => setScope(val as "ALL" | "IN" | "US")}
+            className="py-2"
+            ariaLabel="Watchlist market scope"
+            options={[
+              { value: "ALL", label: "All Markets" },
+              { value: "IN", label: "India (NSE/BSE)" },
+              { value: "US", label: "US (NASDAQ/NYSE)" },
+            ]}
+          />
         ) : (
           <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-muted-foreground flex items-center">
             India (NSE/BSE)

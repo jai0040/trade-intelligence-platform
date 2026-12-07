@@ -22,6 +22,7 @@ import {
 import { cn, formatCurrencyPrice } from "@/lib/utils";
 import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
 import { ModalPortal } from "@/components/ui/ModalPortal";
+import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 interface OrderBlockFlowViewProps {
   marketScope: MarketScope;
@@ -375,18 +376,18 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
               />
             </div>
 
-            <select
+            <MoneyWellSelect
               value={selectedSector}
-              onChange={(e) => setSelectedSector(e.target.value)}
-              className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
-            >
-              <option value="ALL">All Sectors</option>
-              {(data?.sectors ?? []).map((s) => (
-                <option key={s.sector} value={s.sector}>
-                  {s.sector} ({s.bullish_count}B / {s.bearish_count}S)
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedSector}
+              ariaLabel="Filter by sector"
+              options={[
+                { value: "ALL", label: "All Sectors" },
+                ...(data?.sectors ?? []).map((s) => ({
+                  value: s.sector,
+                  label: `${s.sector} (${s.bullish_count}B / ${s.bearish_count}S)`,
+                })),
+              ]}
+            />
 
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
               {(["ALL", "BULL", "BEAR"] as const).map((side) => (

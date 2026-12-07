@@ -372,7 +372,11 @@ function readCookie(name: string): string | null {
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && options.body !== undefined) {
+  if (
+    !headers.has("Content-Type") &&
+    options.body !== undefined &&
+    !(options.body instanceof FormData)
+  ) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -908,7 +912,12 @@ export const createJournalEntry = (payload: {
 export const updateJournalEntry = (
   journalId: string,
   payload: {
+    side?: "BUY" | "SELL";
+    entry_price?: string;
+    quantity?: string;
+    currency?: "INR" | "USD";
     exit_price?: string | null;
+    clear_exit?: boolean;
     planned_stop?: string | null;
     planned_target?: string | null;
     emotions_tags?: string[];
@@ -920,6 +929,30 @@ export const updateJournalEntry = (
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+
+export interface JournalImportResult {
+  broker: string;
+  file_format: string;
+  imported_count: number;
+  skipped_count: number;
+  errors: string[];
+  items: JournalEntry[];
+}
+
+export const importJournalTrades = (payload: {
+  broker: string;
+  fileFormat: string;
+  file: File;
+}) => {
+  const formData = new FormData();
+  formData.append("broker", payload.broker);
+  formData.append("file_format", payload.fileFormat);
+  formData.append("file", payload.file);
+  return apiFetch<JournalImportResult>("/api/v1/journal/import", {
+    method: "POST",
+    body: formData,
+  });
+};
 
 export const deleteJournalEntry = (journalId: string) =>
   apiFetch<void>(`/api/v1/journal/${journalId}`, { method: "DELETE" });

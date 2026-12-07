@@ -74,6 +74,45 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
   const [dossierLoading, setDossierLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const [searchHighlightIdx, setSearchHighlightIdx] = useState(0);
+  const searchListRef = React.useRef<HTMLDivElement | null>(null);
+  const searchBoxRef = React.useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleOutside);
+    return () => window.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!searchDropdownOpen || trimmed.length < 1) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      searchInstruments(trimmed, effectiveScope)
+        .then((list) => {
+          if (!cancelled) {
+            setResults(list);
+            setSearchHighlightIdx(0);
+          }
+        })
+        .catch(() => {});
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, effectiveScope, searchDropdownOpen]);
+
+  useEffect(() => {
+    const activeEl = searchListRef.current?.querySelector<HTMLElement>(`[data-idx="${searchHighlightIdx}"]`);
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [searchHighlightIdx]);
 
   const canEmbedTradingView = ENABLE_US_MARKET && selected?.market_code === "US";
 
@@ -243,21 +282,82 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
         </div>
 
         <form
+          ref={searchBoxRef}
           onSubmit={(e) => {
             e.preventDefault();
-            void runSearch(query);
+            if (searchDropdownOpen && results.length > 0 && results[searchHighlightIdx]) {
+              const chosen = results[searchHighlightIdx];
+              setSelected(chosen);
+              setQuery(chosen.symbol);
+              setSearchDropdownOpen(false);
+            } else {
+              setSearchDropdownOpen(false);
+              void runSearch(query);
+            }
           }}
-          className="flex gap-2"
+          className="flex gap-2 relative"
         >
           <div className="relative min-w-[260px]">
             <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
             <input
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search any NSE share or company name..."
+              onFocus={() => setSearchDropdownOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchDropdownOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSearchDropdownOpen(true);
+                  if (results.length > 0) {
+                    setSearchHighlightIdx((prev) => (prev + 1) % Math.min(results.length, 12));
+                  }
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSearchDropdownOpen(true);
+                  if (results.length > 0) {
+                    const count = Math.min(results.length, 12);
+                    setSearchHighlightIdx((prev) => (prev - 1 + count) % count);
+                  }
+                } else if (e.key === "Escape") {
+                  setSearchDropdownOpen(false);
+                }
+              }}
+              placeholder="Search any NSE share (↑/↓ & Enter)..."
               className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-card text-xs outline-none focus:border-accent"
             />
+            {searchDropdownOpen && results.length > 0 && (
+              <div
+                ref={searchListRef}
+                className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-64 overflow-y-auto rounded-xl border border-amber-500/30 bg-card/95 backdrop-blur-xl shadow-2xl p-1"
+              >
+                {results.slice(0, 12).map((inst, idx) => {
+                  const isHi = idx === searchHighlightIdx;
+                  return (
+                    <button
+                      key={inst.instrument_id}
+                      type="button"
+                      data-idx={idx}
+                      onMouseEnter={() => setSearchHighlightIdx(idx)}
+                      onClick={() => {
+                        setSelected(inst);
+                        setQuery(inst.symbol);
+                        setSearchDropdownOpen(false);
+                      }}
+                      className={cn(
+                        "w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors",
+                        isHi ? "bg-accent/15 text-accent font-semibold" : "hover:bg-muted/70 text-foreground"
+                      )}
+                    >
+                      <span className="font-mono font-bold shrink-0">{inst.canonical_code}</span>
+                      <span className="text-[11px] text-muted-foreground truncate">{inst.company_name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <button
             type="submit"

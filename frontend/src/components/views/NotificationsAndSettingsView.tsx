@@ -44,6 +44,7 @@ import {
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { fetchSwrDeduped, getSwrCached, invalidateSwrPrefix } from "@/lib/swrCache";
+import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 interface NotificationsViewProps {
   notifications: NotificationItem[];
@@ -79,9 +80,27 @@ export function NotificationsView({
   const [showCreateAlert, setShowCreateAlert] = useState(false);
   const [stockQuery, setStockQuery] = useState("");
   const [stockMatches, setStockMatches] = useState<InstrumentSummary[]>([]);
+  const [stockMatchIdx, setStockMatchIdx] = useState(0);
   const [selectedInst, setSelectedInst] = useState<InstrumentSummary | null>(null);
   const [selectedLiveQuote, setSelectedLiveQuote] = useState<LiveQuoteSnapshot | null>(null);
   const [selectedQuoteLoading, setSelectedQuoteLoading] = useState(false);
+
+  const pickAlertInstrument = (inst: InstrumentSummary) => {
+    setSelectedInst(inst);
+    setStockMatches([]);
+    setSelectedLiveQuote(null);
+    setSelectedQuoteLoading(true);
+    void fetchInstrumentQuote(inst.canonical_code)
+      .then((res) => {
+        const q = res.live_quote ?? null;
+        setSelectedLiveQuote(q);
+        if (q?.last_price) {
+          setThresholdPrice(String(q.last_price));
+        }
+      })
+      .catch(() => setSelectedLiveQuote(null))
+      .finally(() => setSelectedQuoteLoading(false));
+  };
   const [ruleType, setRuleType] = useState<"PRICE_ABOVE" | "PRICE_BELOW">("PRICE_ABOVE");
   const [thresholdPrice, setThresholdPrice] = useState("");
   const [rearm, setRearm] = useState(false);
@@ -334,7 +353,24 @@ export function NotificationsView({
                     onChange={(e) => {
                       setSelectedInst(null);
                       setSelectedLiveQuote(null);
+                      setStockMatchIdx(0);
                       void handleSearchStocks(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (stockMatches.length === 0 || selectedInst) return;
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setStockMatchIdx((prev) => (prev + 1) % stockMatches.length);
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setStockMatchIdx((prev) => (prev - 1 + stockMatches.length) % stockMatches.length);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        const inst = stockMatches[stockMatchIdx];
+                        if (inst) pickAlertInstrument(inst);
+                      } else if (e.key === "Escape") {
+                        setStockMatches([]);
+                      }
                     }}
                     placeholder="e.g. RELIANCE, TMPV, TMCV, TATASTEEL, HAL..."
                     required
@@ -367,28 +403,17 @@ export function NotificationsView({
                   </div>
                 )}
                 {stockMatches.length > 0 && !selectedInst && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-lg border border-border bg-card shadow-lg max-h-48 overflow-y-auto divide-y divide-border">
-                    {stockMatches.map((inst) => (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-xl border border-amber-500/30 bg-card/95 backdrop-blur-xl shadow-2xl max-h-48 overflow-y-auto p-1">
+                    {stockMatches.map((inst, idx) => (
                       <button
                         key={inst.instrument_id}
                         type="button"
-                        onClick={() => {
-                          setSelectedInst(inst);
-                          setStockMatches([]);
-                          setSelectedLiveQuote(null);
-                          setSelectedQuoteLoading(true);
-                          void fetchInstrumentQuote(inst.canonical_code)
-                            .then((res) => {
-                              const q = res.live_quote ?? null;
-                              setSelectedLiveQuote(q);
-                              if (q?.last_price) {
-                                setThresholdPrice(String(q.last_price));
-                              }
-                            })
-                            .catch(() => setSelectedLiveQuote(null))
-                            .finally(() => setSelectedQuoteLoading(false));
-                        }}
-                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2"
+                        onMouseEnter={() => setStockMatchIdx(idx)}
+                        onClick={() => pickAlertInstrument(inst)}
+                        className={cn(
+                          "w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-2 transition-colors",
+                          idx === stockMatchIdx ? "bg-accent/15 text-accent font-semibold" : "hover:bg-muted/70"
+                        )}
                       >
                         <span className="font-mono font-semibold">{inst.canonical_code}</span>
                         <span className="text-[11px] text-muted-foreground truncate">{inst.company_name}</span>
@@ -400,14 +425,16 @@ export function NotificationsView({
 
               <div>
                 <label className="text-[11px] text-muted-foreground block mb-1">Condition</label>
-                <select
+                <MoneyWellSelect
                   value={ruleType}
-                  onChange={(e) => setRuleType(e.target.value as "PRICE_ABOVE" | "PRICE_BELOW")}
-                  className="w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono"
-                >
-                  <option value="PRICE_ABOVE">Price Above &gt;=</option>
-                  <option value="PRICE_BELOW">Price Below &lt;=</option>
-                </select>
+                  onChange={(val) => setRuleType(val as "PRICE_ABOVE" | "PRICE_BELOW")}
+                  className="w-full font-mono"
+                  ariaLabel="Price alert condition"
+                  options={[
+                    { value: "PRICE_ABOVE", label: "Price Above >=" },
+                    { value: "PRICE_BELOW", label: "Price Below <=" },
+                  ]}
+                />
               </div>
 
               <div>

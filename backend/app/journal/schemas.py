@@ -28,7 +28,12 @@ class JournalEntryCreateRequest(BaseModel):
 
 
 class JournalEntryUpdateRequest(BaseModel):
+    side: Literal["BUY", "SELL"] | None = None
+    entry_price: Decimal | None = Field(default=None, gt=0)
+    quantity: Decimal | None = Field(default=None, gt=0)
+    currency: Literal["INR", "USD"] | None = None
     exit_price: Decimal | None = Field(default=None, gt=0)
+    clear_exit: bool = False
     planned_stop: Decimal | None = Field(default=None, gt=0)
     planned_target: Decimal | None = Field(default=None, gt=0)
     emotions_tags: list[str] | None = None
@@ -78,3 +83,12 @@ class JournalListResponse(BaseModel):
     total: int
     stats: JournalStatsResponse
     items: list[JournalEntryResponse]
+
+
+class JournalImportResponse(BaseModel):
+    broker: str
+    file_format: str
+    imported_count: int
+    skipped_count: int
+    errors: list[str] = Field(default_factory=list)
+    items: list[JournalEntryResponse] = Field(default_factory=list)
