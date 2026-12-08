@@ -30,6 +30,9 @@ class ScannerSkillWrapper(BaseSkill):
             for inst in ctx.data_provider.get_universe(ctx.market_adapter.market_code)
             if inst.asset_type in {AssetType.EQUITY.value, AssetType.ETF.value}
         ]
+        scan_limit = payload.get("max_instruments") or ctx.config.get("max_scan_instruments")
+        if scan_limit is not None and int(scan_limit) > 0:
+            universe = universe[: int(scan_limit)]
         quotes = ctx.data_provider.get_quotes(universe, as_of_utc=ctx.as_of_utc)
 
         hits: list[dict[str, Any]] = []
@@ -78,11 +81,16 @@ class ScannerSkillWrapper(BaseSkill):
                 raw_5m = ctx.data_provider.get_bars(inst, "5m", intraday_start, ctx.as_of_utc)
                 bars_5m = filter_completed_bars(raw_5m, as_of_utc=ctx.as_of_utc)
                 if len(bars_5m) >= 4:
-                    # First 3 five-minute bars define the 15-minute opening range
-                    or_bars = bars_5m[:3]
+                    tz = ctx.market_adapter.local_timezone()
+                    latest_5m_date = bars_5m[-1].bar_start_utc.astimezone(tz).date()
+                    session_5m = [b for b in bars_5m if b.bar_start_utc.astimezone(tz).date() == latest_5m_date]
+                    if len(session_5m) < 4:
+                        session_5m = bars_5m
+                    # First 3 five-minute bars of the active session define the 15-minute opening range
+                    or_bars = session_5m[:3]
                     or_high = max(b.high for b in or_bars)
                     or_low = min(b.low for b in or_bars)
-                    latest_5m = bars_5m[-1]
+                    latest_5m = session_5m[-1]
                     intraday_eval = evaluate_ema_trend_momentum(
                         bars_5m,
                         timeframe="5m",
@@ -92,12 +100,14 @@ class ScannerSkillWrapper(BaseSkill):
                     if intraday_eval.get("ready"):
                         active_eval = intraday_eval
 
-                    if latest_5m.close > or_high:
+                    # Compare against both latest completed 5m candle and live LTP so breakouts mirror real-time price
+                    live_px = quote.last_price if quote.last_price > Decimal("0") else latest_5m.close
+                    if latest_5m.close > or_high or live_px > or_high:
                         setup_type = "orb_15m_breakout"
                         signal_bias = SignalType.BUY.value
                         level_price = or_high
                         setup_timeframe = "5m"
-                    elif latest_5m.close < or_low:
+                    elif latest_5m.close < or_low or live_px < or_low:
                         setup_type = "orb_15m_breakdown"
                         signal_bias = SignalType.SELL.value
                         level_price = or_low

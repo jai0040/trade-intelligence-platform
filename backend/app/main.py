@@ -104,6 +104,7 @@ def create_app(
                 }
             },
         )
+        stop_bg_event = threading.Event()
         if market_providers is None and os.environ.get("SKIP_STARTUP_WARMUP") != "1":
             def _warm_caches_bg() -> None:
                 try:
@@ -140,10 +141,40 @@ def create_app(
                 except Exception as exc:
                     logger.debug("Startup pre-warm skipped/partial: %s", exc)
 
+                # Keep live LTP, Entry/SL/Target lifecycle transitions, and intraday setups synced
+                while not stop_bg_event.is_set():
+                    wait_sec = 15.0
+                    try:
+                        from adapters.registry import get_market_adapter
+                        from datetime import datetime, timezone
+                        from app.signals.service import read_kill_switch
+
+                        now_utc = datetime.now(timezone.utc)
+                        in_adp = get_market_adapter(MarketCode.IN)
+                        is_in_open = bool(in_adp.get_live_session_phase(in_adp.supported_exchanges[0], now_utc)[0])
+                        wait_sec = 12.0 if is_in_open else 60.0
+                        kill_active = read_kill_switch(None, app.state.redis_client)
+                        changed = app.state.signals_hub.sync_live_market_state(
+                            providers=app.state.market_providers,
+                            kill_switch_active=kill_active,
+                            min_quote_interval=4.0,
+                        )
+                        if changed > 0 and app.state.ws_manager is not None:
+                            app.state.ws_manager.broadcast_event(
+                                {
+                                    "type": "signal.updated",
+                                    "payload": {"count": changed, "timestamp": now_utc.isoformat()},
+                                }
+                            )
+                    except Exception:
+                        pass
+                    stop_bg_event.wait(wait_sec)
+
             threading.Thread(target=_warm_caches_bg, name="startup-cache-warm", daemon=True).start()
         try:
             yield
         finally:
+            stop_bg_event.set()
             if owns_engine and app.state.db_engine is not None:
                 app.state.db_engine.dispose()
             if owns_redis and app.state.redis_client is not None:

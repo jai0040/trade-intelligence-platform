@@ -248,6 +248,7 @@ export function OverviewView({
                 <th className="px-4 py-2.5">Instrument</th>
                 <th className="px-4 py-2.5">Side</th>
                 <th className="px-4 py-2.5">Strategy</th>
+                <th className="px-4 py-2.5 text-right">Live LTP</th>
                 <th className="px-4 py-2.5 text-right">Entry</th>
                 <th className="px-4 py-2.5 text-right">Stop-Loss</th>
                 <th className="px-4 py-2.5 text-right">Target</th>
@@ -284,6 +285,28 @@ export function OverviewView({
                     </span>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">{sig.strategy}</td>
+                  <td className="px-4 py-3 text-right">
+                    {sig.last_price ? (
+                      <div>
+                        <div className="font-semibold text-foreground">
+                          {formatCurrencyPrice(sig.last_price, sig.currency)}
+                        </div>
+                        {sig.change_pct !== undefined && sig.change_pct !== null && (
+                          <div
+                            className={cn(
+                              "text-[10px]",
+                              Number(sig.change_pct) >= 0 ? "text-emerald-400" : "text-red-400"
+                            )}
+                          >
+                            {Number(sig.change_pct) >= 0 ? "+" : ""}
+                            {sig.change_pct}%
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-right text-sky-400">
                     {formatCurrencyPrice(sig.entry_price, sig.currency)}
                   </td>
@@ -306,7 +329,7 @@ export function OverviewView({
               ))}
               {scopedSignals.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center font-sans text-muted-foreground">
+                  <td colSpan={10} className="px-4 py-8 text-center font-sans text-muted-foreground">
                     No active risk-validated signals in this market scope yet.
                   </td>
                 </tr>

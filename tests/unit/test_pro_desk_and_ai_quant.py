@@ -18,9 +18,11 @@ from app.markets.schemas import InstrumentSummaryResponse, MarketStatusResponse
 from app.markets.service import (
     build_all_market_statuses,
     fetch_instrument_pro_analytics,
+    inspect_instrument_order_block,
     run_instrument_backtest,
     search_instruments,
 )
+from app.signals.service import SignalsEngineHub
 from data_providers.freshness import ProviderHealthMonitor
 from data_providers.mock_provider import MockMarketDataProvider
 from domain.models import ExchangeCode, MarketCode
@@ -122,3 +124,62 @@ def test_market_status_and_instrument_search_schemas_accept_nfo_mcx() -> None:
         for inst in gold_hits
     ]
     assert any(hit.exchange_code == "MCX" and hit.symbol == "GOLD" for hit in validated_hits)
+
+
+def test_order_block_inspect_and_live_signal_sync() -> None:
+    mock_in = MockMarketDataProvider()
+    monitor = ProviderHealthMonitor()
+
+    # On-demand Order Flow inspection works for non-equity MCX/NFO instruments too
+    gold_ob = inspect_instrument_order_block(
+        "in_mcx_gold",
+        timeframe="5m",
+        providers={MarketCode.IN: mock_in},
+        monitor=monitor,
+    )
+    assert gold_ob["item"]["symbol"] == "GOLD"
+    assert Decimal(str(gold_ob["item"]["last_price"])) > Decimal("0")
+
+    # Live signal sync stamps last_price & transitions Active -> Triggered -> Target Hit
+    tcs = mock_in.get_instrument_by_code("NSE:TCS")
+    assert tcs is not None
+    hub = SignalsEngineHub()
+    hub.signals_by_id["sig-1"] = {
+        "id": "sig-1",
+        "instrument_id": tcs.instrument_id,
+        "market_code": "IN",
+        "exchange_code": "NSE",
+        "symbol": "TCS",
+        "canonical_code": "NSE:TCS",
+        "company_name": tcs.company_name,
+        "currency": "INR",
+        "strategy": "ema_trend_momentum",
+        "signal_type": "BUY",
+        "entry_price": "100.00",
+        "stop_loss": "95.00",
+        "target_price": "110.00",
+        "risk_reward_ratio": "2.000",
+        "confidence_score": 80.0,
+        "risk_validation_status": "PASSED",
+        "current_status": "Active",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    # Use mock provider's live TCS quote (> 100.00 entry and > 110.00 target -> transitions Active -> Triggered)
+    updated = hub.sync_live_market_state(
+        providers={MarketCode.IN: mock_in},
+        min_quote_interval=0.0,
+        trigger_intraday_rescan=False,
+    )
+    assert updated >= 1
+    assert Decimal(str(hub.signals_by_id["sig-1"]["last_price"])) > Decimal("0")
+    assert hub.signals_by_id["sig-1"]["current_status"] == "Triggered"
+
+    # Second pass after Triggered checks Target/SL hit cleanly
+    updated2 = hub.sync_live_market_state(
+        providers={MarketCode.IN: mock_in},
+        min_quote_interval=0.0,
+        trigger_intraday_rescan=False,
+    )
+    assert updated2 >= 1
+    assert hub.signals_by_id["sig-1"]["current_status"] == "Target Hit"
+    assert len(hub.outcomes) == 1

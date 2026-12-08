@@ -34,12 +34,18 @@ from skill_wrappers.budget_wrapper import calculate_position_size
 router = APIRouter(tags=["signals"])
 
 
-def _get_hub(request: Request) -> SignalsEngineHub:
+def _get_hub(request: Request, *, sync_live: bool = False) -> SignalsEngineHub:
     hub: SignalsEngineHub = request.app.state.signals_hub
     providers = getattr(request.app.state, "market_providers", {})
     redis_client = getattr(request.app.state, "redis_client", None)
     kill_active = read_kill_switch(None, redis_client)
     hub.ensure_seeded_from_providers(providers=providers, kill_switch_active=kill_active)
+    if sync_live and providers:
+        hub.sync_live_market_state(
+            providers=providers,
+            kill_switch_active=kill_active,
+            min_quote_interval=3.0,
+        )
     return hub
 
 
@@ -54,7 +60,7 @@ def get_scanner_results(
     _auth: AuthContext = Depends(get_current_auth),
 ) -> dict[str, Any]:
     """Return paginated stock scanner hits with market, setup, liquidity, and freshness metadata."""
-    hub = _get_hub(request)
+    hub = _get_hub(request, sync_live=True)
     hits = list(hub.scanner_hits)
     if market != "ALL":
         hits = [h for h in hits if h["market_code"] == market]
@@ -86,7 +92,7 @@ def list_signals(
     _auth: AuthContext = Depends(get_current_auth),
 ) -> dict[str, Any]:
     """List published trading signals (strictly risk-PASSED signals for subscribers)."""
-    hub = _get_hub(request)
+    hub = _get_hub(request, sync_live=True)
     items = hub.list_published_signals(
         market=market,
         signal_type=signal_type,

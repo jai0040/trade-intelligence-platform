@@ -178,8 +178,17 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
   const tradingViewExternalUrl = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(
     signal.canonical_code
   )}`;
-  const liveChange = liveQuote ? Number(liveQuote.change) : 0;
-  const liveChangePct = liveQuote ? Number(liveQuote.change_pct) : 0;
+  const liveChange = liveQuote
+    ? Number(liveQuote.change)
+    : signal.change !== undefined && signal.change !== null
+      ? Number(signal.change)
+      : 0;
+  const liveChangePct = liveQuote
+    ? Number(liveQuote.change_pct)
+    : signal.change_pct !== undefined && signal.change_pct !== null
+      ? Number(signal.change_pct)
+      : 0;
+  const displayLtp = liveQuote?.last_price ?? (bars.length > 0 ? bars[bars.length - 1].close : signal.last_price) ?? null;
 
   return (
     <ModalPortal onClose={onClose}>
@@ -261,13 +270,9 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
               </div>
               <div className="text-base font-bold text-foreground mt-0.5 flex items-baseline gap-2 flex-wrap">
                 <span>
-                  {liveQuote
-                    ? formatCurrencyPrice(liveQuote.last_price, signal.currency)
-                    : bars.length > 0
-                      ? formatCurrencyPrice(bars[bars.length - 1].close, signal.currency)
-                      : "—"}
+                  {displayLtp ? formatCurrencyPrice(displayLtp, signal.currency) : "—"}
                 </span>
-                {liveQuote && (
+                {(liveQuote || (signal.change_pct !== undefined && signal.change_pct !== null)) && (
                   <span
                     className={cn(
                       "text-[11px] font-semibold",
@@ -278,6 +283,9 @@ export function SignalDetailPanel({ signal, onClose }: SignalDetailPanelProps) {
                     {liveChangePct.toFixed(2)}%
                   </span>
                 )}
+              </div>
+              <div className="text-[10px] text-muted-foreground mt-0.5">
+                Status: <span className="text-foreground font-semibold">{signal.current_status}</span>
               </div>
             </div>
             <div className="rounded-xl border border-border bg-card p-3 shadow-sm">

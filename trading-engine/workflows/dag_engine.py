@@ -439,6 +439,13 @@ class WorkflowEngine:
                 if not force_duplicate and sig_idem_key in self._published_signal_keys:
                     continue
 
+                quote_chg = (quote.last_price - quote.prev_close) if quote else Decimal("0")
+                quote_chg_pct = (
+                    ((quote_chg / quote.prev_close) * Decimal("100")).quantize(Decimal("0.01"))
+                    if (quote and quote.prev_close > Decimal("0"))
+                    else Decimal("0.00")
+                )
+
                 inst_news = news_by_symbol.get(inst.canonical_code, [])
                 inst_fund = fundamentals_map.get(inst.canonical_code, {})
                 conf_score, conf_breakdown = compute_composite_confidence(
@@ -466,6 +473,10 @@ class WorkflowEngine:
                     "entry_price": str(entry_price),
                     "stop_loss": str(stop_loss),
                     "target_price": str(target_price),
+                    "last_price": str(quote.last_price) if quote else str(entry_price),
+                    "prev_close": str(quote.prev_close) if quote else str(entry_price),
+                    "change": str(quote_chg),
+                    "change_pct": str(quote_chg_pct),
                     "risk_reward_ratio": str(rr_ratio),
                     "confidence_score": float(conf_score),
                     "confidence_label": CONFIDENCE_LABEL,

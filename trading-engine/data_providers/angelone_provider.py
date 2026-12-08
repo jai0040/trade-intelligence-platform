@@ -39,27 +39,104 @@ logger = logging.getLogger("trade_intelligence.angelone")
 
 ANGELONE_BASE_URL = "https://apiconnect.angelone.in"
 
-# Representative mapping of top liquid NSE equities to AngelOne symbol tokens
+# Broad curated universe of 85+ high-liquidity India NSE equities across Nifty 50, Nifty Next 50, Midcap & F&O sectors
 ANGELONE_NSE_SCRIP_TOKENS: dict[str, dict[str, Any]] = {
+    # Energy, Oil & Power
     "RELIANCE": {"token": "2885", "symbol": "RELIANCE-EQ", "name": "Reliance Industries Ltd.", "tick": Decimal("0.05"), "sector": "Energy"},
+    "ONGC": {"token": "2475", "symbol": "ONGC-EQ", "name": "Oil & Natural Gas Corporation Ltd.", "tick": Decimal("0.01"), "sector": "Energy"},
+    "NTPC": {"token": "11630", "symbol": "NTPC-EQ", "name": "NTPC Ltd.", "tick": Decimal("0.05"), "sector": "Power"},
+    "POWERGRID": {"token": "14977", "symbol": "POWERGRID-EQ", "name": "Power Grid Corporation of India Ltd.", "tick": Decimal("0.05"), "sector": "Power"},
+    "TATAPOWER": {"token": "3426", "symbol": "TATAPOWER-EQ", "name": "Tata Power Company Ltd.", "tick": Decimal("0.05"), "sector": "Power"},
+    "ADANIENT": {"token": "25", "symbol": "ADANIENT-EQ", "name": "Adani Enterprises Ltd.", "tick": Decimal("0.1"), "sector": "Conglomerate"},
+    "ADANIPORTS": {"token": "15083", "symbol": "ADANIPORTS-EQ", "name": "Adani Ports & SEZ Ltd.", "tick": Decimal("0.1"), "sector": "Infra"},
+    "ADANIGREEN": {"token": "3563", "symbol": "ADANIGREEN-EQ", "name": "Adani Green Energy Ltd.", "tick": Decimal("0.1"), "sector": "Power"},
+    "IEX": {"token": "220", "symbol": "IEX-EQ", "name": "Indian Energy Exchange Ltd.", "tick": Decimal("0.01"), "sector": "Power"},
+    "SUZLON": {"token": "12018", "symbol": "SUZLON-EQ", "name": "Suzlon Energy Ltd.", "tick": Decimal("0.01"), "sector": "Power"},
+    # IT & Tech
     "TCS": {"token": "11536", "symbol": "TCS-EQ", "name": "Tata Consultancy Services Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
     "INFY": {"token": "1594", "symbol": "INFY-EQ", "name": "Infosys Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "WIPRO": {"token": "3787", "symbol": "WIPRO-EQ", "name": "Wipro Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "HCLTECH": {"token": "7229", "symbol": "HCLTECH-EQ", "name": "HCL Technologies Ltd.", "tick": Decimal("0.1"), "sector": "IT"},
+    "TECHM": {"token": "13538", "symbol": "TECHM-EQ", "name": "Tech Mahindra Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "PERSISTENT": {"token": "18365", "symbol": "PERSISTENT-EQ", "name": "Persistent Systems Ltd.", "tick": Decimal("0.5"), "sector": "IT"},
+    "COFORGE": {"token": "11543", "symbol": "COFORGE-EQ", "name": "Coforge Ltd.", "tick": Decimal("0.1"), "sector": "IT"},
+    "KPITTECH": {"token": "9683", "symbol": "KPITTECH-EQ", "name": "KPIT Technologies Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    # Banking & Financials / NBFC / Capital Markets
     "HDFCBANK": {"token": "1333", "symbol": "HDFCBANK-EQ", "name": "HDFC Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
     "ICICIBANK": {"token": "4963", "symbol": "ICICIBANK-EQ", "name": "ICICI Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
     "SBIN": {"token": "3045", "symbol": "SBIN-EQ", "name": "State Bank of India", "tick": Decimal("0.05"), "sector": "Banking"},
+    "KOTAKBANK": {"token": "1922", "symbol": "KOTAKBANK-EQ", "name": "Kotak Mahindra Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "AXISBANK": {"token": "5900", "symbol": "AXISBANK-EQ", "name": "Axis Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "INDUSINDBK": {"token": "5258", "symbol": "INDUSINDBK-EQ", "name": "IndusInd Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
+    "BANKBARODA": {"token": "4668", "symbol": "BANKBARODA-EQ", "name": "Bank of Baroda", "tick": Decimal("0.05"), "sector": "Banking"},
+    "PNB": {"token": "10666", "symbol": "PNB-EQ", "name": "Punjab National Bank", "tick": Decimal("0.01"), "sector": "Banking"},
+    "CANBK": {"token": "10794", "symbol": "CANBK-EQ", "name": "Canara Bank", "tick": Decimal("0.01"), "sector": "Banking"},
+    "BAJFINANCE": {"token": "317", "symbol": "BAJFINANCE-EQ", "name": "Bajaj Finance Ltd.", "tick": Decimal("0.05"), "sector": "Financials"},
+    "BAJAJFINSV": {"token": "16675", "symbol": "BAJAJFINSV-EQ", "name": "Bajaj Finserv Ltd.", "tick": Decimal("0.1"), "sector": "Financials"},
+    "JIOFIN": {"token": "18143", "symbol": "JIOFIN-EQ", "name": "Jio Financial Services Ltd.", "tick": Decimal("0.01"), "sector": "Financials"},
+    "CHOLAFIN": {"token": "685", "symbol": "CHOLAFIN-EQ", "name": "Cholamandalam Investment & Finance Ltd.", "tick": Decimal("0.1"), "sector": "Financials"},
+    "SHRIRAMFIN": {"token": "4306", "symbol": "SHRIRAMFIN-EQ", "name": "Shriram Finance Ltd.", "tick": Decimal("0.05"), "sector": "Financials"},
+    "SBILIFE": {"token": "21808", "symbol": "SBILIFE-EQ", "name": "SBI Life Insurance Co. Ltd.", "tick": Decimal("0.1"), "sector": "Financials"},
+    "HDFCLIFE": {"token": "467", "symbol": "HDFCLIFE-EQ", "name": "HDFC Life Insurance Co. Ltd.", "tick": Decimal("0.05"), "sector": "Financials"},
+    "BSE": {"token": "19585", "symbol": "BSE-EQ", "name": "BSE Ltd.", "tick": Decimal("0.1"), "sector": "Capital Markets"},
+    "CDSL": {"token": "21174", "symbol": "CDSL-EQ", "name": "Central Depository Services (India) Ltd.", "tick": Decimal("0.1"), "sector": "Capital Markets"},
+    "MCX": {"token": "31181", "symbol": "MCX-EQ", "name": "Multi Commodity Exchange of India Ltd.", "tick": Decimal("0.1"), "sector": "Capital Markets"},
+    "ANGELONE": {"token": "324", "symbol": "ANGELONE-EQ", "name": "Angel One Ltd.", "tick": Decimal("0.05"), "sector": "Capital Markets"},
+    # Auto & Mobility
     "TMPV": {"token": "3456", "symbol": "TMPV-EQ", "name": "Tata Motors Passenger Vehicles Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
     "TMCV": {"token": "759782", "symbol": "TMCV-EQ", "name": "Tata Motors Commercial Vehicles Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
-    "BHARTIARTL": {"token": "10604", "symbol": "BHARTIARTL-EQ", "name": "Bharti Airtel Ltd.", "tick": Decimal("0.05"), "sector": "Telecom"},
-    "ITC": {"token": "1660", "symbol": "ITC-EQ", "name": "ITC Ltd.", "tick": Decimal("0.05"), "sector": "FMCG"},
-    "KOTAKBANK": {"token": "1922", "symbol": "KOTAKBANK-EQ", "name": "Kotak Mahindra Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
-    "LT": {"token": "11483", "symbol": "LT-EQ", "name": "Larsen & Toubro Ltd.", "tick": Decimal("0.05"), "sector": "Infra"},
-    "AXISBANK": {"token": "5900", "symbol": "AXISBANK-EQ", "name": "Axis Bank Ltd.", "tick": Decimal("0.05"), "sector": "Banking"},
     "MARUTI": {"token": "10999", "symbol": "MARUTI-EQ", "name": "Maruti Suzuki India Ltd.", "tick": Decimal("0.05"), "sector": "Auto"},
-    "BAJFINANCE": {"token": "317", "symbol": "BAJFINANCE-EQ", "name": "Bajaj Finance Ltd.", "tick": Decimal("0.05"), "sector": "Financials"},
+    "M&M": {"token": "2031", "symbol": "M&M-EQ", "name": "Mahindra & Mahindra Ltd.", "tick": Decimal("0.1"), "sector": "Auto"},
+    "BAJAJ-AUTO": {"token": "16669", "symbol": "BAJAJ-AUTO-EQ", "name": "Bajaj Auto Ltd.", "tick": Decimal("1.0"), "sector": "Auto"},
+    "EICHERMOT": {"token": "910", "symbol": "EICHERMOT-EQ", "name": "Eicher Motors Ltd.", "tick": Decimal("0.5"), "sector": "Auto"},
+    "HEROMOTOCO": {"token": "1348", "symbol": "HEROMOTOCO-EQ", "name": "Hero MotoCorp Ltd.", "tick": Decimal("0.5"), "sector": "Auto"},
+    "TVSMOTOR": {"token": "8479", "symbol": "TVSMOTOR-EQ", "name": "TVS Motor Company Ltd.", "tick": Decimal("0.1"), "sector": "Auto"},
+    # Defence, Railways & Capital Goods
+    "LT": {"token": "11483", "symbol": "LT-EQ", "name": "Larsen & Toubro Ltd.", "tick": Decimal("0.05"), "sector": "Infra"},
+    "HAL": {"token": "2303", "symbol": "HAL-EQ", "name": "Hindustan Aeronautics Ltd.", "tick": Decimal("0.5"), "sector": "Defence"},
+    "BEL": {"token": "383", "symbol": "BEL-EQ", "name": "Bharat Electronics Ltd.", "tick": Decimal("0.05"), "sector": "Defence"},
+    "MAZDOCK": {"token": "509", "symbol": "MAZDOCK-EQ", "name": "Mazagon Dock Shipbuilders Ltd.", "tick": Decimal("0.1"), "sector": "Defence"},
+    "IRCTC": {"token": "13611", "symbol": "IRCTC-EQ", "name": "IRCTC Ltd.", "tick": Decimal("0.05"), "sector": "Railways"},
+    "RVNL": {"token": "9552", "symbol": "RVNL-EQ", "name": "Rail Vikas Nigam Ltd.", "tick": Decimal("0.01"), "sector": "Railways"},
+    "IRFC": {"token": "2029", "symbol": "IRFC-EQ", "name": "Indian Railway Finance Corp Ltd.", "tick": Decimal("0.01"), "sector": "Railways"},
+    "PFC": {"token": "14299", "symbol": "PFC-EQ", "name": "Power Finance Corporation Ltd.", "tick": Decimal("0.05"), "sector": "PSU Finance"},
+    "RECLTD": {"token": "15355", "symbol": "RECLTD-EQ", "name": "REC Ltd.", "tick": Decimal("0.05"), "sector": "PSU Finance"},
+    "SIEMENS": {"token": "3150", "symbol": "SIEMENS-EQ", "name": "Siemens Ltd.", "tick": Decimal("0.1"), "sector": "Capital Goods"},
+    "ABB": {"token": "13", "symbol": "ABB-EQ", "name": "ABB India Ltd.", "tick": Decimal("0.5"), "sector": "Capital Goods"},
+    "BHEL": {"token": "438", "symbol": "BHEL-EQ", "name": "Bharat Heavy Electricals Ltd.", "tick": Decimal("0.05"), "sector": "Capital Goods"},
+    # Metals & Mining
+    "TATASTEEL": {"token": "3499", "symbol": "TATASTEEL-EQ", "name": "Tata Steel Ltd.", "tick": Decimal("0.01"), "sector": "Metals"},
+    "JSWSTEEL": {"token": "11723", "symbol": "JSWSTEEL-EQ", "name": "JSW Steel Ltd.", "tick": Decimal("0.1"), "sector": "Metals"},
+    "HINDALCO": {"token": "1363", "symbol": "HINDALCO-EQ", "name": "Hindalco Industries Ltd.", "tick": Decimal("0.05"), "sector": "Metals"},
+    "VEDL": {"token": "3063", "symbol": "VEDL-EQ", "name": "Vedanta Ltd.", "tick": Decimal("0.01"), "sector": "Metals"},
+    "NATIONALUM": {"token": "6364", "symbol": "NATIONALUM-EQ", "name": "National Aluminium Company Ltd.", "tick": Decimal("0.05"), "sector": "Metals"},
+    "COALINDIA": {"token": "20374", "symbol": "COALINDIA-EQ", "name": "Coal India Ltd.", "tick": Decimal("0.05"), "sector": "Metals"},
+    # Consumer, Retail, FMCG & New-Age Tech
+    "ITC": {"token": "1660", "symbol": "ITC-EQ", "name": "ITC Ltd.", "tick": Decimal("0.05"), "sector": "FMCG"},
+    "HINDUNILVR": {"token": "1394", "symbol": "HINDUNILVR-EQ", "name": "Hindustan Unilever Ltd.", "tick": Decimal("0.1"), "sector": "FMCG"},
+    "NESTLEIND": {"token": "17963", "symbol": "NESTLEIND-EQ", "name": "Nestle India Ltd.", "tick": Decimal("0.1"), "sector": "FMCG"},
+    "TATACONSUM": {"token": "3432", "symbol": "TATACONSUM-EQ", "name": "Tata Consumer Products Ltd.", "tick": Decimal("0.1"), "sector": "FMCG"},
     "ASIANPAINT": {"token": "236", "symbol": "ASIANPAINT-EQ", "name": "Asian Paints Ltd.", "tick": Decimal("0.05"), "sector": "Consumer"},
     "TITAN": {"token": "3506", "symbol": "TITAN-EQ", "name": "Titan Company Ltd.", "tick": Decimal("0.05"), "sector": "Consumer"},
-    "WIPRO": {"token": "3787", "symbol": "WIPRO-EQ", "name": "Wipro Ltd.", "tick": Decimal("0.05"), "sector": "IT"},
+    "TRENT": {"token": "1964", "symbol": "TRENT-EQ", "name": "Trent Ltd.", "tick": Decimal("0.1"), "sector": "Consumer"},
+    "DMART": {"token": "19913", "symbol": "DMART-EQ", "name": "Avenue Supermarts Ltd. (DMart)", "tick": Decimal("0.1"), "sector": "Consumer"},
+    "DIXON": {"token": "21690", "symbol": "DIXON-EQ", "name": "Dixon Technologies (India) Ltd.", "tick": Decimal("1.0"), "sector": "Consumer"},
+    "ETERNAL": {"token": "5097", "symbol": "ETERNAL-EQ", "name": "Eternal Ltd. (Zomato)", "tick": Decimal("0.05"), "sector": "New-Age Tech"},
+    "NYKAA": {"token": "6545", "symbol": "NYKAA-EQ", "name": "FSN E-Commerce Ventures Ltd. (Nykaa)", "tick": Decimal("0.05"), "sector": "New-Age Tech"},
+    "POLICYBZR": {"token": "6656", "symbol": "POLICYBZR-EQ", "name": "PB Fintech Ltd. (Policybazaar)", "tick": Decimal("0.1"), "sector": "New-Age Tech"},
+    "PAYTM": {"token": "6705", "symbol": "PAYTM-EQ", "name": "One 97 Communications Ltd. (Paytm)", "tick": Decimal("0.1"), "sector": "New-Age Tech"},
+    # Telecom, Pharma, Healthcare, Realty & Cement
+    "BHARTIARTL": {"token": "10604", "symbol": "BHARTIARTL-EQ", "name": "Bharti Airtel Ltd.", "tick": Decimal("0.05"), "sector": "Telecom"},
     "SUNPHARMA": {"token": "3351", "symbol": "SUNPHARMA-EQ", "name": "Sun Pharmaceutical Industries Ltd.", "tick": Decimal("0.05"), "sector": "Pharma"},
+    "DRREDDY": {"token": "881", "symbol": "DRREDDY-EQ", "name": "Dr. Reddy's Laboratories Ltd.", "tick": Decimal("0.1"), "sector": "Pharma"},
+    "CIPLA": {"token": "694", "symbol": "CIPLA-EQ", "name": "Cipla Ltd.", "tick": Decimal("0.1"), "sector": "Pharma"},
+    "DIVISLAB": {"token": "10940", "symbol": "DIVISLAB-EQ", "name": "Divi's Laboratories Ltd.", "tick": Decimal("1.0"), "sector": "Pharma"},
+    "APOLLOHOSP": {"token": "157", "symbol": "APOLLOHOSP-EQ", "name": "Apollo Hospitals Enterprise Ltd.", "tick": Decimal("0.5"), "sector": "Pharma"},
+    "LUPIN": {"token": "10440", "symbol": "LUPIN-EQ", "name": "Lupin Ltd.", "tick": Decimal("0.1"), "sector": "Pharma"},
+    "DLF": {"token": "14732", "symbol": "DLF-EQ", "name": "DLF Ltd.", "tick": Decimal("0.05"), "sector": "Realty"},
+    "LODHA": {"token": "3220", "symbol": "LODHA-EQ", "name": "Macrotech Developers Ltd. (Lodha)", "tick": Decimal("0.1"), "sector": "Realty"},
+    "ULTRACEMCO": {"token": "11532", "symbol": "ULTRACEMCO-EQ", "name": "UltraTech Cement Ltd.", "tick": Decimal("1.0"), "sector": "Cement"},
+    "AMBUJACEM": {"token": "1270", "symbol": "AMBUJACEM-EQ", "name": "Ambuja Cements Ltd.", "tick": Decimal("0.05"), "sector": "Cement"},
 }
 
 # Benchmark India indices supported by AngelOne Quote API
@@ -516,24 +593,34 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         elif ":" in upper:
             explicit_ex, sym = upper.split(":", 1)
 
-        # NFO Index Futures aliases (NIFTYFUT -> NIFTY, BANKNIFTYFUT -> BANKNIFTY)
-        nfo_alias = {"NIFTYFUT": "NIFTY", "BANKNIFTYFUT": "BANKNIFTY", "FINNIFTYFUT": "FINNIFTY"}
-        if explicit_ex == "NFO" or sym in nfo_alias:
-            base_idx = nfo_alias.get(sym, sym)
-            nfo_entry = self._nfo_idx_fut_by_symbol.get(base_idx)
+        # NFO Index & Stock Futures (e.g., NIFTYFUT -> NIFTY, TCSFUT -> TCS)
+        nfo_alias = {
+            "NIFTYFUT": "NIFTY",
+            "BANKNIFTYFUT": "BANKNIFTY",
+            "FINNIFTYFUT": "FINNIFTY",
+            "MIDCPNIFTYFUT": "MIDCPNIFTY",
+            "NIFTYNXT50FUT": "NIFTYNXT50",
+        }
+        if explicit_ex == "NFO" or sym in nfo_alias or sym.endswith("FUT"):
+            base_nfo = nfo_alias.get(sym, sym[:-3] if sym.endswith("FUT") else sym)
+            nfo_entry = self._nfo_idx_fut_by_symbol.get(base_nfo)
+            is_idx_fut = nfo_entry is not None
+            if not nfo_entry:
+                nfo_entry = self._nfo_fut_by_symbol.get(base_nfo)
             if nfo_entry:
+                display_sym = f"{base_nfo}FUT"
                 return Instrument(
-                    instrument_id=f"in_nfo_{base_idx.lower()}",
+                    instrument_id=f"in_nfo_{base_nfo.lower()}",
                     market_code=MarketCode.IN,
                     exchange_code=ExchangeCode.NFO,
-                    symbol=f"{base_idx}FUT",
-                    canonical_code=f"NFO:{base_idx}FUT",
-                    company_name=f"{base_idx} Futures ({nfo_entry['tsym']})",
+                    symbol=display_sym,
+                    canonical_code=f"NFO:{display_sym}",
+                    company_name=f"{base_nfo} Futures ({nfo_entry['tsym']})",
                     asset_type=AssetType.FUTURES.value,
                     currency="INR",
                     tick_size=Decimal("0.05"),
                     lot_size=int(nfo_entry.get("lot") or 1),
-                    sector="Index Futures",
+                    sector="Index Futures" if is_idx_fut else "Stock Futures",
                     provider_symbols={
                         "angelone": nfo_entry["tok"],
                         "angelone_symbol": nfo_entry["tsym"],
@@ -600,10 +687,6 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
 
         if not needle:
             return matches[:limit]
-
-        # Fast-path: if curated liquid universe already has an exact symbol match, return immediately
-        if len(matches) == 1 and matches[0].symbol.upper() == needle:
-            return matches
 
         self._ensure_catalog_loaded()
 
@@ -721,6 +804,31 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 )
                 seen_ids.add(inst_id)
 
+        # Also search all 230+ NFO Stock Futures (e.g., TCSFUT, HALFUT, RELIANCEFUT)
+        for fut_sym, fut_entry in self._nfo_fut_by_symbol.items():
+            if len(matches) >= limit:
+                break
+            sym_fut = f"{fut_sym}FUT"
+            inst_id = f"in_nfo_{fut_sym.lower()}"
+            if inst_id not in seen_ids and (needle in sym_fut or needle in fut_sym or needle in fut_entry["tsym"].upper()):
+                matches.append(
+                    Instrument(
+                        instrument_id=inst_id,
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.NFO,
+                        symbol=sym_fut,
+                        canonical_code=f"NFO:{sym_fut}",
+                        company_name=f"{fut_sym} Stock Futures ({fut_entry['tsym']})",
+                        asset_type=AssetType.FUTURES.value,
+                        currency="INR",
+                        tick_size=Decimal("0.05"),
+                        lot_size=int(fut_entry.get("lot") or 1),
+                        sector="Stock Futures",
+                        provider_symbols={"angelone": fut_entry["tok"], "angelone_symbol": fut_entry["tsym"]},
+                    )
+                )
+                seen_ids.add(inst_id)
+
         return matches[:limit]
 
     def get_quotes(
@@ -736,7 +844,7 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 if inst.market_code != MarketCode.IN:
                     continue
                 cached = self._quote_cache.get(inst.instrument_id)
-                if cached and (now_ts - cached[0]) < 5.0:
+                if cached and (now_ts - cached[0]) < 2.0:
                     snapshots[inst.instrument_id] = cached[1]
                 else:
                     missing_instruments.append(inst)
@@ -744,13 +852,16 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             if not missing_instruments:
                 return snapshots
 
-            # Batch pre-fetch the full India universe (18 equities + 3 indices) in one call
-            # so concurrent status/indices/scanner requests hit the 30s cache with zero rate-limit bursts.
-            batch_instruments = self.get_universe(MarketCode.IN)
+            # Only batch pre-fetch the full curated universe on multi-instrument board calls (> 3 symbols),
+            # keeping single-stock live 2s-5s chart LTP polling ultra-fast (~80ms).
+            batch_instruments = (
+                list(self.get_universe(MarketCode.IN)) if len(missing_instruments) > 3 else []
+            )
             seen_ids = {i.instrument_id for i in batch_instruments}
             for m in missing_instruments:
                 if m.instrument_id not in seen_ids:
                     batch_instruments.append(m)
+                    seen_ids.add(m.instrument_id)
 
             headers = self._get_auth_headers()
             used_token = headers["Authorization"].removeprefix("Bearer ")
@@ -908,22 +1019,10 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                         headers = self._get_auth_headers()
                         used_token = headers["Authorization"].removeprefix("Bearer ")
                         url = f"{ANGELONE_BASE_URL}/rest/secure/angelbroking/market/v1/quote/"
-                        tok_to_sym = {tok: sym for sym, tok in still_needed[:45]}
-                        payload = {"mode": "FULL", "exchangeTokens": {"NFO": list(tok_to_sym.keys())}}
-                        req = urllib.request.Request(
-                            url,
-                            data=json.dumps(payload).encode("utf-8"),
-                            headers=headers,
-                            method="POST",
-                        )
-                        self._throttle_api(0.45)
-                        with urllib.request.urlopen(req, timeout=10) as resp:
-                            res = json.loads(resp.read().decode("utf-8"))
-                        if not res.get("status") and (
-                            res.get("errorCode") == "AG8001" or "token" in str(res.get("message", "")).lower()
-                        ):
-                            used_token = self._refresh_jwt_if_stale(used_token)
-                            headers["Authorization"] = f"Bearer {used_token}"
+                        for nfo_start in range(0, len(still_needed), 45):
+                            chunk_nfo = still_needed[nfo_start : nfo_start + 45]
+                            tok_to_sym = {tok: sym for sym, tok in chunk_nfo}
+                            payload = {"mode": "FULL", "exchangeTokens": {"NFO": list(tok_to_sym.keys())}}
                             req = urllib.request.Request(
                                 url,
                                 data=json.dumps(payload).encode("utf-8"),
@@ -933,14 +1032,28 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                             self._throttle_api(0.45)
                             with urllib.request.urlopen(req, timeout=10) as resp:
                                 res = json.loads(resp.read().decode("utf-8"))
-                        data_field = res.get("data")
-                        fetched = data_field.get("fetched", []) if isinstance(data_field, dict) else (data_field if isinstance(data_field, list) else [])
-                        for row in fetched:
-                            tok = str(row.get("symbolToken") or "")
-                            sym = tok_to_sym.get(tok)
-                            if sym:
-                                self._nfo_quote_cache[sym] = (refresh_ts, row)
-                                nfo_data_by_sym[sym] = row
+                            if not res.get("status") and (
+                                res.get("errorCode") == "AG8001" or "token" in str(res.get("message", "")).lower()
+                            ):
+                                used_token = self._refresh_jwt_if_stale(used_token)
+                                headers["Authorization"] = f"Bearer {used_token}"
+                                req = urllib.request.Request(
+                                    url,
+                                    data=json.dumps(payload).encode("utf-8"),
+                                    headers=headers,
+                                    method="POST",
+                                )
+                                self._throttle_api(0.45)
+                                with urllib.request.urlopen(req, timeout=10) as resp:
+                                    res = json.loads(resp.read().decode("utf-8"))
+                            data_field = res.get("data")
+                            fetched = data_field.get("fetched", []) if isinstance(data_field, dict) else (data_field if isinstance(data_field, list) else [])
+                            for row in fetched:
+                                tok = str(row.get("symbolToken") or "")
+                                sym = tok_to_sym.get(tok)
+                                if sym:
+                                    self._nfo_quote_cache[sym] = (refresh_ts, row)
+                                    nfo_data_by_sym[sym] = row
                     except Exception as exc:
                         logger.info("NFO Futures OI quote batch skipped (%s); using spot order book depth.", exc)
 

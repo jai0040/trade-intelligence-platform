@@ -216,6 +216,10 @@ export interface TradingSignalItem {
   entry_price: string;
   stop_loss: string;
   target_price: string;
+  last_price?: string | null;
+  prev_close?: string | null;
+  change?: string | null;
+  change_pct?: string | null;
   risk_reward_ratio: string;
   confidence_score: number;
   confidence_label: string;
@@ -623,6 +627,15 @@ export const fetchMarketOrderBlocks = (
 ) =>
   apiFetch<OrderBlockBoardResponse>(
     `/api/v1/markets/${marketCode}/order-blocks?timeframe=${timeframe}`
+  );
+
+export const fetchInstrumentOrderBlock = (
+  marketCode: "IN" | "US",
+  instrumentId: string,
+  timeframe: "5m" | "15m" | "1d" = "5m"
+) =>
+  apiFetch<{ market_code: string; timeframe: string; source_provider: string; item: OrderBlockItem }>(
+    `/api/v1/markets/${marketCode}/order-blocks/inspect?instrument_id=${encodeURIComponent(instrumentId)}&timeframe=${timeframe}`
   );
 
 // --- Scanner, Signals, News, Disclosures, Sizing, AI ---

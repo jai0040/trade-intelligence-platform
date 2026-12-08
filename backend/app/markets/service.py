@@ -642,6 +642,125 @@ def fetch_instrument_quote(
     }
 
 
+def _apply_live_quote_overlay(
+    *,
+    chart_bars: list[dict[str, Any]],
+    q: Any | None,
+    target: Any,
+    provider: MarketDataProvider,
+    timeframe: str,
+    limit: int,
+    now: datetime,
+    settings: Settings,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any]]:
+    """Overlay latest QuoteSnapshot onto the active/forming bar and build live_quote + freshness dicts."""
+    bars_out = [dict(b) for b in chart_bars]
+    if q is not None and q.last_price > Decimal("0"):
+        adapter = get_market_adapter(target.market_code)
+        tz = adapter.local_timezone()
+        is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
+            target.exchange_code, now
+        )
+        if timeframe == "1d":
+            today_local = now.astimezone(tz).date()
+            quote_today = q.quote_timestamp_utc.astimezone(tz).date() == today_local
+            if bars_out and bars_out[-1]["bar_start_utc"].astimezone(tz).date() == today_local:
+                last_bar = bars_out[-1]
+                last_bar["close"] = q.last_price
+                last_bar["high"] = max(last_bar["high"], q.last_price)
+                last_bar["low"] = min(last_bar["low"], q.last_price)
+                last_bar["is_complete"] = not is_market_open
+            elif is_market_open or quote_today:
+                day_start_local = now.astimezone(tz).replace(
+                    hour=9, minute=15 if target.market_code == MarketCode.IN else 30, second=0, microsecond=0
+                )
+                day_start_utc = day_start_local.astimezone(timezone.utc)
+                prev_close_bar = (
+                    q.prev_close
+                    if q.prev_close > Decimal("0")
+                    else (bars_out[-1]["close"] if bars_out else q.last_price)
+                )
+                bars_out.append(
+                    {
+                        "bar_start_utc": day_start_utc,
+                        "bar_end_utc": day_start_utc + timedelta(days=1),
+                        "open": prev_close_bar,
+                        "high": max(prev_close_bar, q.last_price),
+                        "low": min(prev_close_bar, q.last_price),
+                        "close": q.last_price,
+                        "volume": q.volume,
+                        "is_complete": not is_market_open,
+                    }
+                )
+                bars_out = bars_out[-limit:]
+        else:
+            step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
+            if bars_out and bars_out[-1]["bar_start_utc"] <= now < bars_out[-1]["bar_end_utc"]:
+                last_bar = bars_out[-1]
+                last_bar["close"] = q.last_price
+                last_bar["high"] = max(last_bar["high"], q.last_price)
+                last_bar["low"] = min(last_bar["low"], q.last_price)
+                last_bar["is_complete"] = False
+            elif is_market_open:
+                now_local = now.astimezone(tz)
+                sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
+                now_min = now_local.hour * 60 + now_local.minute
+                if now_min >= sess_open_min:
+                    bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
+                    bucket_start_local = now_local.replace(
+                        hour=(sess_open_min + bucket_offset) // 60,
+                        minute=(sess_open_min + bucket_offset) % 60,
+                        second=0,
+                        microsecond=0,
+                    )
+                    bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
+                    bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
+                    if not bars_out or bucket_start_utc >= bars_out[-1]["bar_end_utc"]:
+                        prev_close_bar = bars_out[-1]["close"] if bars_out else q.last_price
+                        bars_out.append(
+                            {
+                                "bar_start_utc": bucket_start_utc,
+                                "bar_end_utc": bucket_end_utc,
+                                "open": prev_close_bar,
+                                "high": max(prev_close_bar, q.last_price),
+                                "low": min(prev_close_bar, q.last_price),
+                                "close": q.last_price,
+                                "volume": 0,
+                                "is_complete": False,
+                            }
+                        )
+                        bars_out = bars_out[-limit:]
+
+    live_quote_payload: dict[str, Any] | None = None
+    if q is not None:
+        chg = q.last_price - q.prev_close
+        chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
+        live_quote_payload = {
+            "last_price": q.last_price,
+            "prev_close": q.prev_close,
+            "change": chg,
+            "change_pct": chg_pct.quantize(Decimal("0.01")),
+            "volume": q.volume,
+            "quote_timestamp_utc": q.quote_timestamp_utc,
+        }
+
+    freshness = evaluate_quote_freshness(
+        q,
+        provider_code=provider.provider_code,
+        now_utc=now,
+        max_age_seconds=settings.quote_stale_threshold_seconds,
+    )
+    freshness_dict = {
+        "provider": freshness.provider,
+        "status": freshness.status.value,
+        "last_quote_utc": freshness.last_quote_utc,
+        "delay_seconds": freshness.delay_seconds,
+        "is_stale": freshness.is_stale,
+        "stale_reason": freshness.stale_reason,
+    }
+    return bars_out, live_quote_payload, freshness_dict
+
+
 def fetch_instrument_bars(
     instrument_id: str,
     *,
@@ -678,7 +797,6 @@ def fetch_instrument_bars(
                 details={"provider": provider.provider_code},
             ) from exc
 
-        # Include completed bars + any active forming intraday bar, then overlay live quote LTP
         ordered_bars = sorted(raw_bars, key=lambda b: b.bar_start_utc)
         chart_bars = [
             {
@@ -695,101 +813,15 @@ def fetch_instrument_bars(
             if b.bar_start_utc <= now
         ][-limit:]
 
-        q = quotes.get(target.instrument_id)
-        if q is not None and q.last_price > Decimal("0"):
-            adapter = get_market_adapter(target.market_code)
-            tz = adapter.local_timezone()
-            is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
-                target.exchange_code, now
-            )
-            if timeframe == "1d":
-                today_local = now.astimezone(tz).date()
-                quote_today = q.quote_timestamp_utc.astimezone(tz).date() == today_local
-                if chart_bars and chart_bars[-1]["bar_start_utc"].astimezone(tz).date() == today_local:
-                    last_bar = chart_bars[-1]
-                    last_bar["close"] = q.last_price
-                    last_bar["high"] = max(last_bar["high"], q.last_price)
-                    last_bar["low"] = min(last_bar["low"], q.last_price)
-                    last_bar["is_complete"] = not is_market_open
-                elif is_market_open or quote_today:
-                    day_start_local = now.astimezone(tz).replace(
-                        hour=9, minute=15 if target.market_code == MarketCode.IN else 30, second=0, microsecond=0
-                    )
-                    day_start_utc = day_start_local.astimezone(timezone.utc)
-                    prev_close_bar = (
-                        q.prev_close
-                        if q.prev_close > Decimal("0")
-                        else (chart_bars[-1]["close"] if chart_bars else q.last_price)
-                    )
-                    chart_bars.append(
-                        {
-                            "bar_start_utc": day_start_utc,
-                            "bar_end_utc": day_start_utc + timedelta(days=1),
-                            "open": prev_close_bar,
-                            "high": max(prev_close_bar, q.last_price),
-                            "low": min(prev_close_bar, q.last_price),
-                            "close": q.last_price,
-                            "volume": q.volume,
-                            "is_complete": not is_market_open,
-                        }
-                    )
-                    chart_bars = chart_bars[-limit:]
-            else:
-                step_min = {"1m": 1, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}[timeframe]
-                if chart_bars and chart_bars[-1]["bar_start_utc"] <= now < chart_bars[-1]["bar_end_utc"]:
-                    last_bar = chart_bars[-1]
-                    last_bar["close"] = q.last_price
-                    last_bar["high"] = max(last_bar["high"], q.last_price)
-                    last_bar["low"] = min(last_bar["low"], q.last_price)
-                    last_bar["is_complete"] = False
-                elif is_market_open:
-                    now_local = now.astimezone(tz)
-                    sess_open_min = 9 * 60 + (15 if target.market_code == MarketCode.IN else 30)
-                    now_min = now_local.hour * 60 + now_local.minute
-                    if now_min >= sess_open_min:
-                        bucket_offset = ((now_min - sess_open_min) // step_min) * step_min
-                        bucket_start_local = now_local.replace(
-                            hour=(sess_open_min + bucket_offset) // 60,
-                            minute=(sess_open_min + bucket_offset) % 60,
-                            second=0,
-                            microsecond=0,
-                        )
-                        bucket_start_utc = bucket_start_local.astimezone(timezone.utc)
-                        bucket_end_utc = bucket_start_utc + timedelta(minutes=step_min)
-                        if not chart_bars or bucket_start_utc >= chart_bars[-1]["bar_end_utc"]:
-                            prev_close_bar = chart_bars[-1]["close"] if chart_bars else q.last_price
-                            chart_bars.append(
-                                {
-                                    "bar_start_utc": bucket_start_utc,
-                                    "bar_end_utc": bucket_end_utc,
-                                    "open": prev_close_bar,
-                                    "high": max(prev_close_bar, q.last_price),
-                                    "low": min(prev_close_bar, q.last_price),
-                                    "close": q.last_price,
-                                    "volume": 0,
-                                    "is_complete": False,
-                                }
-                            )
-                            chart_bars = chart_bars[-limit:]
-
-        live_quote_payload: dict[str, Any] | None = None
-        if q is not None:
-            chg = q.last_price - q.prev_close
-            chg_pct = ((chg / q.prev_close) * Decimal("100")) if q.prev_close > Decimal("0") else Decimal("0")
-            live_quote_payload = {
-                "last_price": q.last_price,
-                "prev_close": q.prev_close,
-                "change": chg,
-                "change_pct": chg_pct.quantize(Decimal("0.01")),
-                "volume": q.volume,
-                "quote_timestamp_utc": q.quote_timestamp_utc,
-            }
-
-        freshness = evaluate_quote_freshness(
-            q,
-            provider_code=provider.provider_code,
-            now_utc=now,
-            max_age_seconds=settings.quote_stale_threshold_seconds,
+        bars_out, live_quote_payload, freshness_dict = _apply_live_quote_overlay(
+            chart_bars=chart_bars,
+            q=quotes.get(target.instrument_id),
+            target=target,
+            provider=provider,
+            timeframe=timeframe,
+            limit=limit,
+            now=now,
+            settings=settings,
         )
         return {
             "instrument": {
@@ -807,17 +839,10 @@ def fetch_instrument_bars(
             },
             "timeframe": timeframe,
             "source_provider": provider.provider_code,
-            "bar_count": len(chart_bars),
-            "data_freshness": {
-                "provider": freshness.provider,
-                "status": freshness.status.value,
-                "last_quote_utc": freshness.last_quote_utc,
-                "delay_seconds": freshness.delay_seconds,
-                "is_stale": freshness.is_stale,
-                "stale_reason": freshness.stale_reason,
-            },
+            "bar_count": len(bars_out),
+            "data_freshness": freshness_dict,
             "live_quote": live_quote_payload,
-            "bars": chart_bars,
+            "bars": bars_out,
         }
 
     if now_utc is not None:
@@ -828,7 +853,7 @@ def fetch_instrument_bars(
     is_open = bool(adapter.get_live_session_phase(target.exchange_code, live_now)[0])
     ttl = 120.0 if timeframe == "1d" else (5.0 if (is_open and timeframe == "1m") else (15.0 if is_open else 60.0))
     cache_key = ("bars", provider.provider_code, id(provider), target.instrument_id, timeframe, limit)
-    return _single_flight_cached(
+    cached_payload = _single_flight_cached(
         _BARS_RESPONSE_CACHE,
         cache_key,
         ttl_sec=ttl,
@@ -836,6 +861,34 @@ def fetch_instrument_bars(
         background_refresh=True,
         compute_fn=lambda: _compute(datetime.now(timezone.utc)),
     )
+
+    # Always refresh live_quote + forming candle tick on cached payloads during market hours
+    # so Live Market LTP ticks every ~2s even on 5m / 15m / 1d timeframes.
+    if is_open or not cached_payload.get("live_quote"):
+        try:
+            fresh_quotes = provider.get_quotes([target], as_of_utc=live_now)
+            q_live = fresh_quotes.get(target.instrument_id)
+            if q_live is not None and q_live.last_price > Decimal("0"):
+                bars_out, live_quote_payload, freshness_dict = _apply_live_quote_overlay(
+                    chart_bars=cached_payload["bars"],
+                    q=q_live,
+                    target=target,
+                    provider=provider,
+                    timeframe=timeframe,
+                    limit=limit,
+                    now=live_now,
+                    settings=settings,
+                )
+                return {
+                    **cached_payload,
+                    "bar_count": len(bars_out),
+                    "data_freshness": freshness_dict,
+                    "live_quote": live_quote_payload,
+                    "bars": bars_out,
+                }
+        except ProviderUnavailableError:
+            pass
+    return cached_payload
 
 
 _DOSSIER_LOCK = threading.Lock()
@@ -1523,6 +1576,71 @@ def _build_market_order_blocks(
     }
 
     return payload
+
+
+def inspect_instrument_order_block(
+    instrument_id: str,
+    *,
+    timeframe: str = "5m",
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+) -> dict[str, Any]:
+    """Compute live Buyer/Seller Order Flow & Order Block zones on-demand for any NSE, NFO, or MCX instrument."""
+    from signal_engine.order_block import evaluate_instrument_order_flow
+
+    target, provider = _resolve_target_instrument(instrument_id, providers)
+    now = datetime.now(timezone.utc)
+    t0 = time.perf_counter()
+    try:
+        quotes = provider.get_quotes([target], as_of_utc=now)
+        flow_map = (
+            provider.get_order_flow_snapshots([target])
+            if hasattr(provider, "get_order_flow_snapshots")
+            else {}
+        )
+        lookback_days = 60 if timeframe == "1d" else (14 if timeframe == "15m" else 7)
+        bars = provider.get_bars(target, timeframe, now - timedelta(days=lookback_days), now)
+        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        monitor.record_success(provider.provider_code, target.market_code.value, latency_ms=latency_ms, now_utc=now)
+    except ProviderUnavailableError as exc:
+        monitor.record_failure(provider.provider_code, target.market_code.value, error_message=exc.reason, now_utc=now)
+        raise APIError(
+            status_code=503,
+            code="PROVIDER_UNAVAILABLE",
+            message="Order flow data provider temporarily unavailable.",
+            details={"provider": provider.provider_code},
+        ) from exc
+
+    q = quotes.get(target.instrument_id)
+    if q is None:
+        raise APIError(
+            status_code=404,
+            code="QUOTE_UNAVAILABLE",
+            message=f"Live quote unavailable for '{instrument_id}'.",
+        )
+    adapter = get_market_adapter(target.market_code)
+    is_open = bool(adapter.get_live_session_phase(target.exchange_code, now)[0])
+    ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+    row = evaluate_instrument_order_flow(
+        inst=target,
+        quote=q,
+        flow_meta=flow_map.get(target.instrument_id, {}),
+        bars=ordered,
+        is_market_open=is_open,
+    )
+    if row is None:
+        raise APIError(
+            status_code=422,
+            code="INSUFFICIENT_DATA",
+            message=f"Could not compute order flow zones for '{target.canonical_code}'.",
+        )
+    row["rank"] = 0
+    return {
+        "market_code": target.market_code.value,
+        "timeframe": timeframe,
+        "source_provider": provider.provider_code,
+        "item": row,
+    }
 
 
 def _bars_dicts_to_domain(instrument_id: str, timeframe: str, bar_dicts: list[dict[str, Any]], now: datetime) -> list[Any]:

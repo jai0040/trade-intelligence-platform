@@ -15,7 +15,10 @@ import {
 } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import {
+  fetchInstrumentOrderBlock,
   fetchMarketOrderBlocks,
+  searchInstruments,
+  type InstrumentSummary,
   type OrderBlockBoardResponse,
   type OrderBlockItem,
 } from "@/lib/api";
@@ -226,6 +229,11 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
   const [error, setError] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<OrderBlockItem | null>(null);
+  const [pinnedItems, setPinnedItems] = useState<OrderBlockItem[]>([]);
+  const [catalogHits, setCatalogHits] = useState<InstrumentSummary[]>([]);
+  const [catalogDropdownOpen, setCatalogDropdownOpen] = useState(false);
+  const [inspectingId, setInspectingId] = useState<string | null>(null);
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const [activeScrollZone, setActiveScrollZone] = useState<"BULL" | "BEAR">("BULL");
   const bullBandRef = useRef<HTMLDivElement | null>(null);
   const bearBandRef = useRef<HTMLDivElement | null>(null);
@@ -301,21 +309,71 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
     void loadBoard(true);
     const timer = setInterval(() => {
       void loadBoard(false);
-    }, 20000);
+    }, 15000);
     return () => clearInterval(timer);
   }, [loadBoard]);
 
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setCatalogDropdownOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onOutside);
+    return () => window.removeEventListener("mousedown", onOutside);
+  }, []);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) {
+      setCatalogHits([]);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      searchInstruments(q, effectiveMarket)
+        .then((res) => {
+          if (!cancelled) setCatalogHits(res.slice(0, 10));
+        })
+        .catch(() => {
+          if (!cancelled) setCatalogHits([]);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [search, effectiveMarket]);
+
+  const handleInspectCatalogSymbol = async (inst: InstrumentSummary) => {
+    setCatalogDropdownOpen(false);
+    setInspectingId(inst.instrument_id);
+    try {
+      const res = await fetchInstrumentOrderBlock(effectiveMarket, inst.instrument_id, timeframe);
+      const item = res.item;
+      setPinnedItems((prev) => [item, ...prev.filter((p) => p.instrument_id !== item.instrument_id)].slice(0, 10));
+      setSelectedItem(item);
+      setSearch(item.symbol);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : `Could not inspect order flow for ${inst.symbol}`);
+    } finally {
+      setInspectingId(null);
+    }
+  };
+
   const filteredItems = useMemo(() => {
-    const items = data?.items ?? [];
+    const baseItems = data?.items ?? [];
+    const seenIds = new Set(pinnedItems.map((p) => p.instrument_id));
+    const merged = [...pinnedItems, ...baseItems.filter((i) => !seenIds.has(i.instrument_id))];
     const q = search.trim().toUpperCase();
-    return items.filter((item) => {
+    return merged.filter((item) => {
       if (selectedSector !== "ALL" && item.sector !== selectedSector) return false;
       if (q && !item.symbol.toUpperCase().includes(q) && !item.company_name.toUpperCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [data, search, selectedSector]);
+  }, [data, pinnedItems, search, selectedSector]);
 
   const bullItems = useMemo(() => filteredItems.filter((i) => i.bias === "BULL"), [filteredItems]);
   const bearItems = useMemo(() => filteredItems.filter((i) => i.bias === "BEAR"), [filteredItems]);
@@ -360,20 +418,42 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Live AngelOne Order Book Buyers vs Sellers, Futures OI Build-Up, VWAP &amp; Smart-Money Order Block zones across NSE stocks.
+              Live AngelOne Order Book Buyers vs Sellers, Futures OI Build-Up, VWAP &amp; Smart-Money Order Block zones across 85+ NSE stocks + search all 2,800+ equities, NFO Futures &amp; MCX Commodities.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+            <div ref={searchWrapRef} className="relative">
               <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search stock..."
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-border bg-background text-xs outline-none focus:border-accent w-44"
+                onFocus={() => setCatalogDropdownOpen(true)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCatalogDropdownOpen(true);
+                }}
+                placeholder="Search or add any NSE/NFO/MCX..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-border bg-background text-xs outline-none focus:border-accent w-56"
               />
+              {catalogDropdownOpen && search.trim().length > 0 && catalogHits.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-50 w-72 max-h-64 overflow-y-auto rounded-xl border border-amber-500/30 bg-card/95 backdrop-blur-xl shadow-2xl p-1">
+                  <div className="px-2 py-1 text-[10px] font-mono text-muted-foreground uppercase border-b border-border/60 mb-1">
+                    {inspectingId ? "Loading live order flow..." : "Inspect any Indian Market symbol"}
+                  </div>
+                  {catalogHits.map((inst) => (
+                    <button
+                      key={inst.instrument_id}
+                      type="button"
+                      onClick={() => void handleInspectCatalogSymbol(inst)}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-accent/15 transition-colors"
+                    >
+                      <span className="font-mono font-bold text-foreground shrink-0">{inst.canonical_code}</span>
+                      <span className="text-[10px] text-muted-foreground truncate">{inst.company_name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <MoneyWellSelect

@@ -330,6 +330,32 @@ export default function TradingIntelligenceDashboardPage() {
     return () => clearInterval(timer);
   }, [user]);
 
+  useEffect(() => {
+    if (!user) return;
+    const defaultMarket = ENABLE_US_MARKET ? "ALL" : "IN";
+    const liveTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void Promise.allSettled([
+        fetchSignals({ market: defaultMarket, page_size: 100 }),
+        fetchScannerResults({ market: defaultMarket, page_size: 100 }),
+        fetchMarketIndices("IN"),
+        fetchMarketsStatus(),
+      ]).then(([sigRes, scanRes, inIdx, statusRes]) => {
+        if (sigRes.status === "fulfilled") setSignals(sigRes.value.items);
+        if (scanRes.status === "fulfilled") setScannerHits(scanRes.value.items);
+        if (inIdx.status === "fulfilled") setIndices(inIdx.value);
+        if (statusRes.status === "fulfilled") {
+          setMarketStatuses(
+            ENABLE_US_MARKET
+              ? statusRes.value
+              : statusRes.value.filter((m) => m.market_code === "IN")
+          );
+        }
+      });
+    }, 10_000);
+    return () => clearInterval(liveTimer);
+  }, [user]);
+
   const handleLogout = async () => {
     try {
       await logoutAccount();
@@ -525,7 +551,10 @@ export default function TradingIntelligenceDashboardPage() {
       )}
 
       {selectedSignal && (
-        <SignalDetailPanel signal={selectedSignal} onClose={() => setSelectedSignal(null)} />
+        <SignalDetailPanel
+          signal={signals.find((s) => s.id === selectedSignal.id) ?? selectedSignal}
+          onClose={() => setSelectedSignal(null)}
+        />
       )}
 
       {liveToast && (

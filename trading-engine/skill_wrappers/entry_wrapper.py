@@ -40,7 +40,13 @@ class EntrySkillWrapper(BaseSkill):
                 warnings=["Fewer than 4 completed bars available"],
             )
 
-        or_bars = bars[:3]
+        tz = ctx.market_adapter.local_timezone()
+        latest_session_date = bars[-1].bar_start_utc.astimezone(tz).date()
+        session_bars = [b for b in bars if b.bar_start_utc.astimezone(tz).date() == latest_session_date]
+        if len(session_bars) < 4:
+            session_bars = bars
+
+        or_bars = session_bars[:3]
         or_high = max(b.high for b in or_bars)
         or_low = min(b.low for b in or_bars)
         or_avg_vol = sum(b.volume for b in or_bars) / max(1, len(or_bars))
@@ -78,7 +84,8 @@ class EntrySkillWrapper(BaseSkill):
                 triggered_bar = latest_bar
                 trigger_vol_x = vol_x
         else:
-            for bar in bars[3:]:
+            eval_bars = session_bars[3:] if setup_type.startswith("orb") and len(session_bars) > 3 else bars[3:]
+            for bar in reversed(eval_bars):
                 vol_x = Decimal(str(round(bar.volume / max(1.0, or_avg_vol), 2)))
                 if signal_bias == SignalType.BUY.value and bar.close > effective_level and vol_x >= min_volume_x:
                     triggered_bar = bar

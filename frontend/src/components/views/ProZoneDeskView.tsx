@@ -46,21 +46,75 @@ interface ProZoneDeskViewProps {
   marketScope: MarketScope;
 }
 
-const DESK_QUICK_PICKS: Array<{ id: string; label: string; tag: string }> = [
-  { id: "in_nifty50", label: "NIFTY 50", tag: "IDX" },
-  { id: "in_nfo_nifty", label: "NIFTY FUT", tag: "FUT" },
-  { id: "in_nfo_banknifty", label: "BANKNIFTY FUT", tag: "FUT" },
-  { id: "in_mcx_gold", label: "GOLD", tag: "MCX" },
-  { id: "in_mcx_crudeoil", label: "CRUDEOIL", tag: "MCX" },
-  { id: "in_mcx_silver", label: "SILVER", tag: "MCX" },
-  { id: "in_reliance", label: "RELIANCE", tag: "EQ" },
-  { id: "in_hdfcbank", label: "HDFCBANK", tag: "EQ" },
+type DeskSegment = "FLAGSHIP" | "MCX" | "NFO" | "NIFTY50" | "BROAD_IN";
+
+const DESK_SEGMENT_TABS: Array<{ id: DeskSegment; label: string }> = [
+  { id: "FLAGSHIP", label: "All Flagships" },
+  { id: "MCX", label: "MCX Commodities" },
+  { id: "NFO", label: "NFO Futures" },
+  { id: "NIFTY50", label: "Nifty 50" },
+  { id: "BROAD_IN", label: "Midcap & Broad NSE" },
 ];
+
+const DESK_PICKS_BY_SEGMENT: Record<DeskSegment, Array<{ id: string; label: string; tag: string }>> = {
+  FLAGSHIP: [
+    { id: "in_nifty50", label: "NIFTY 50", tag: "IDX" },
+    { id: "in_nfo_nifty", label: "NIFTY FUT", tag: "NFO" },
+    { id: "in_nfo_banknifty", label: "BANKNIFTY FUT", tag: "NFO" },
+    { id: "in_mcx_gold", label: "GOLD", tag: "MCX" },
+    { id: "in_mcx_crudeoil", label: "CRUDEOIL", tag: "MCX" },
+    { id: "in_reliance", label: "RELIANCE", tag: "NSE" },
+    { id: "in_tcs", label: "TCS", tag: "NSE" },
+    { id: "in_hal", label: "HAL", tag: "DEF" },
+  ],
+  MCX: [
+    { id: "in_mcx_gold", label: "GOLD", tag: "MCX" },
+    { id: "in_mcx_goldm", label: "GOLDM", tag: "MCX" },
+    { id: "in_mcx_silver", label: "SILVER", tag: "MCX" },
+    { id: "in_mcx_crudeoil", label: "CRUDEOIL", tag: "MCX" },
+    { id: "in_mcx_naturalgas", label: "NATURALGAS", tag: "MCX" },
+    { id: "in_mcx_copper", label: "COPPER", tag: "MCX" },
+    { id: "in_mcx_zinc", label: "ZINC", tag: "MCX" },
+  ],
+  NFO: [
+    { id: "in_nfo_nifty", label: "NIFTY FUT", tag: "IDX" },
+    { id: "in_nfo_banknifty", label: "BANKNIFTY FUT", tag: "IDX" },
+    { id: "in_nfo_finnifty", label: "FINNIFTY FUT", tag: "IDX" },
+    { id: "in_nfo_midcpnifty", label: "MIDCPNIFTY FUT", tag: "IDX" },
+    { id: "in_nfo_reliance", label: "RELIANCE FUT", tag: "STK" },
+    { id: "in_nfo_tcs", label: "TCS FUT", tag: "STK" },
+    { id: "in_nfo_hdfcbank", label: "HDFCBANK FUT", tag: "STK" },
+    { id: "in_nfo_hal", label: "HAL FUT", tag: "STK" },
+  ],
+  NIFTY50: [
+    { id: "in_reliance", label: "RELIANCE", tag: "ENG" },
+    { id: "in_tcs", label: "TCS", tag: "IT" },
+    { id: "in_infy", label: "INFY", tag: "IT" },
+    { id: "in_hdfcbank", label: "HDFCBANK", tag: "BNK" },
+    { id: "in_icicibank", label: "ICICIBANK", tag: "BNK" },
+    { id: "in_sbin", label: "SBIN", tag: "BNK" },
+    { id: "in_tatasteel", label: "TATASTEEL", tag: "MTL" },
+    { id: "in_tmpv", label: "TMPV", tag: "AUTO" },
+  ],
+  BROAD_IN: [
+    { id: "in_hal", label: "HAL", tag: "DEF" },
+    { id: "in_bel", label: "BEL", tag: "DEF" },
+    { id: "in_mazdock", label: "MAZDOCK", tag: "DEF" },
+    { id: "in_irctc", label: "IRCTC", tag: "RLY" },
+    { id: "in_rvnl", label: "RVNL", tag: "RLY" },
+    { id: "in_trent", label: "TRENT", tag: "RET" },
+    { id: "in_dixon", label: "DIXON", tag: "MFG" },
+    { id: "in_bse", label: "BSE", tag: "CAP" },
+    { id: "in_cdsl", label: "CDSL", tag: "CAP" },
+    { id: "in_suzlon", label: "SUZLON", tag: "PWR" },
+  ],
+};
 
 const DESK_TIMEFRAMES: ChartTimeframe[] = ["1m", "5m", "15m", "30m", "1h", "1d"];
 
 export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
   const [selectedId, setSelectedId] = useState<string>("in_mcx_gold");
+  const [segment, setSegment] = useState<DeskSegment>("FLAGSHIP");
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
   const [data, setData] = useState<InstrumentProAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -225,29 +279,48 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
               </div>
             </div>
 
-            {/* Flagship MCX / NFO / NSE Quick Switchers */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {DESK_QUICK_PICKS.map((item) => {
-                const active = selectedId === item.id;
-                return (
+            {/* Whole India Market Segment Tabs + Quick Switchers */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                {DESK_SEGMENT_TABS.map((tab) => (
                   <button
-                    key={item.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => setSegment(tab.id)}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-all flex items-center gap-1.5",
-                      active
-                        ? "border-accent bg-accent/20 text-accent font-bold shadow-sm"
-                        : "border-border bg-background/60 text-muted-foreground hover:text-foreground hover:border-accent/40"
+                      "px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors",
+                      segment === tab.id
+                        ? "bg-accent/20 text-accent font-bold border border-accent/40"
+                        : "text-muted-foreground hover:text-foreground bg-muted/40"
                     )}
                   >
-                    <span>{item.label}</span>
-                    <span className="text-[9px] px-1 rounded bg-muted text-muted-foreground">
-                      {item.tag}
-                    </span>
+                    {tab.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {DESK_PICKS_BY_SEGMENT[segment].map((item) => {
+                  const active = selectedId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedId(item.id)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-all flex items-center gap-1.5",
+                        active
+                          ? "border-accent bg-accent/20 text-accent font-bold shadow-sm"
+                          : "border-border bg-background/60 text-muted-foreground hover:text-foreground hover:border-accent/40"
+                      )}
+                    >
+                      <span>{item.label}</span>
+                      <span className="text-[9px] px-1 rounded bg-muted text-muted-foreground">
+                        {item.tag}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -283,7 +356,7 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
                     setDropdownOpen(false);
                   }
                 }}
-                placeholder="Search NSE, GOLD, CRUDE, NIFTYFUT..."
+                placeholder="Search 2,800+ NSE, NFO FUT, MCX..."
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-background text-xs font-mono outline-none focus:border-accent"
               />
               {dropdownOpen && searchResults.length > 0 && (

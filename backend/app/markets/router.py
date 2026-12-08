@@ -26,6 +26,7 @@ from app.markets.service import (
     fetch_instrument_quote,
     fetch_market_indices,
     fetch_market_order_blocks,
+    inspect_instrument_order_block,
     run_instrument_backtest,
     search_instruments,
 )
@@ -171,6 +172,23 @@ def get_market_order_blocks_endpoint(
     """Return live Buyer/Seller Order Book depth, Futures OI Build-Up, and Order Block zones."""
     return fetch_market_order_blocks(
         MarketCode(market_code),
+        timeframe=timeframe,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+    )
+
+
+@router.get("/markets/{market_code}/order-blocks/inspect")
+def inspect_market_order_block_endpoint(
+    market_code: Literal["IN", "US"],
+    request: Request,
+    instrument_id: str = Query(..., min_length=1, max_length=64),
+    timeframe: Literal["5m", "15m", "1d"] = Query(default="5m"),
+    _auth: AuthContext = Depends(get_current_auth),
+) -> dict[str, object]:
+    """Compute live Order Flow, Order Block Zones, VWAP & Pivots on-demand for any catalog symbol."""
+    return inspect_instrument_order_block(
+        instrument_id,
         timeframe=timeframe,
         providers=_get_providers(request),
         monitor=_get_health_monitor(request),
