@@ -10,9 +10,10 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
@@ -42,6 +43,7 @@ from database.models.markets import (
     Market as DbMarket,
     MarketCalendarOverride,
 )
+from database.models.signals import SystemSetting
 
 INDEX_SYMBOLS_BY_MARKET: dict[MarketCode, set[str]] = {
     MarketCode.IN: {"NIFTY50", "SENSEX", "BANKNIFTY"},
@@ -1351,7 +1353,87 @@ def _build_instrument_dossier(
 _ORDER_BLOCK_CACHE: dict[Any, tuple[float, dict[str, Any]]] = {}
 _ORDER_BLOCK_BARS_CACHE: dict[tuple[str, str, str], tuple[float, list[Any]]] = {}
 _ORDER_BLOCK_WARMING_KEYS: set[tuple[str, str]] = set()
+_ORDER_BLOCK_HISTORY_SAVED_AT: dict[tuple[str, str, str], float] = {}
 _ORDER_BLOCK_LOCK = threading.Lock()
+
+
+def _market_local_tz(market_code: MarketCode) -> ZoneInfo:
+    return ZoneInfo("Asia/Kolkata" if market_code == MarketCode.IN else "America/New_York")
+
+
+def _compact_history_day_payload(
+    *,
+    market_code: MarketCode,
+    timeframe: str,
+    session_date: str,
+    snapshot_mode: str,
+    board_payload: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "session_date": session_date,
+        "market_code": market_code.value,
+        "timeframe": timeframe,
+        "source_provider": str(board_payload.get("source_provider") or ""),
+        "snapshot_mode": snapshot_mode,
+        "generated_at_utc": str(board_payload.get("generated_at_utc") or ""),
+        "summary": board_payload.get("summary") or {},
+        "sectors": (board_payload.get("sectors") or [])[:12],
+        "top_bull": (board_payload.get("top_bull") or [])[:4],
+        "top_bear": (board_payload.get("top_bear") or [])[:4],
+        "top_stocks": (board_payload.get("items") or [])[:15],
+    }
+
+
+def _persist_ob_history_snapshot(
+    db: DbSession | None,
+    *,
+    market_code: MarketCode,
+    timeframe: str,
+    session_date: str,
+    snapshot_mode: str,
+    board_payload: dict[str, Any],
+    min_interval_sec: float = 0.0,
+) -> None:
+    if db is None or not board_payload.get("items"):
+        return
+    throttle_key = (market_code.value, timeframe, session_date)
+    now_ts = time.time()
+    if min_interval_sec > 0.0:
+        with _ORDER_BLOCK_LOCK:
+            last_ts = _ORDER_BLOCK_HISTORY_SAVED_AT.get(throttle_key, 0.0)
+            if (now_ts - last_ts) < min_interval_sec:
+                return
+            _ORDER_BLOCK_HISTORY_SAVED_AT[throttle_key] = now_ts
+
+    setting_key = f"ob_history:{market_code.value}:{timeframe}:{session_date}"
+    compact = _compact_history_day_payload(
+        market_code=market_code,
+        timeframe=timeframe,
+        session_date=session_date,
+        snapshot_mode=snapshot_mode,
+        board_payload=board_payload,
+    )
+    try:
+        existing = db.get(SystemSetting, setting_key)
+        if existing is not None:
+            prev_mode = str((existing.value or {}).get("snapshot_mode") or "")
+            prev_count = int(((existing.value or {}).get("summary") or {}).get("total_stocks") or 0)
+            new_count = int((compact.get("summary") or {}).get("total_stocks") or 0)
+            # Preserve true intraday/EOD live snapshots rather than replacing them with bar reconstructions
+            if prev_mode == "LIVE_SNAPSHOT" and snapshot_mode != "LIVE_SNAPSHOT":
+                return
+            if snapshot_mode == "HISTORICAL_BARS" and prev_mode == "HISTORICAL_BARS" and new_count <= prev_count:
+                return
+            existing.value = compact
+            existing.updated_at = datetime.now(timezone.utc)
+        else:
+            db.add(SystemSetting(key=setting_key, value=compact))
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
 
 def _schedule_ob_bars_warmup(
@@ -1401,6 +1483,7 @@ def fetch_market_order_blocks(
     providers: dict[MarketCode, MarketDataProvider],
     monitor: ProviderHealthMonitor,
     now_utc: datetime | None = None,
+    db: DbSession | None = None,
 ) -> dict[str, Any]:
     """Compute live Buyer/Seller Order Flow, Order Block Zones, S/R Levels & Build-Up across the universe."""
     provider = providers.get(market_code)
@@ -1426,7 +1509,7 @@ def fetch_market_order_blocks(
     is_open = bool(adapter.get_live_session_phase(adapter.supported_exchanges[0], live_now)[0])
     ttl = 15.0 if is_open else 60.0
     cache_key = ("ob", market_code.value, timeframe, provider.provider_code, id(provider))
-    return _single_flight_cached(
+    payload = _single_flight_cached(
         _ORDER_BLOCK_CACHE,
         cache_key,
         ttl_sec=ttl,
@@ -1441,6 +1524,18 @@ def fetch_market_order_blocks(
             sync_bars=(provider.provider_code == "mock"),
         ),
     )
+    if db is not None and payload.get("items"):
+        session_date_str = live_now.astimezone(_market_local_tz(market_code)).date().isoformat()
+        _persist_ob_history_snapshot(
+            db,
+            market_code=market_code,
+            timeframe=timeframe,
+            session_date=session_date_str,
+            snapshot_mode="LIVE_SNAPSHOT",
+            board_payload=payload,
+            min_interval_sec=180.0,
+        )
+    return payload
 
 
 def _build_market_order_blocks(
@@ -1615,6 +1710,316 @@ def _build_market_order_blocks(
     }
 
     return payload
+
+
+def _build_historical_day_from_bars(
+    *,
+    market_code: MarketCode,
+    timeframe: str,
+    provider: MarketDataProvider,
+    equities: list[Any],
+    bars_by_inst: dict[str, list[Any]],
+    target_date: date,
+    local_tz: ZoneInfo,
+) -> dict[str, Any] | None:
+    from domain.models import QuoteSnapshot
+    from signal_engine.order_block import evaluate_instrument_order_flow
+
+    evaluated: list[dict[str, Any]] = []
+    for inst in equities:
+        bars = bars_by_inst.get(inst.instrument_id) or []
+        if not bars:
+            continue
+        bars_up_to_d = [b for b in bars if b.bar_start_utc.astimezone(local_tz).date() <= target_date]
+        if not bars_up_to_d:
+            continue
+        day_bars = [b for b in bars_up_to_d if b.bar_start_utc.astimezone(local_tz).date() == target_date]
+        if not day_bars:
+            continue
+        prior_bars = [b for b in bars_up_to_d if b.bar_start_utc.astimezone(local_tz).date() < target_date]
+        prev_close = prior_bars[-1].close if prior_bars else day_bars[0].open
+        day_vol = sum(int(b.volume or 0) for b in day_bars)
+        last_bar = day_bars[-1]
+        quote = QuoteSnapshot(
+            instrument_id=inst.instrument_id,
+            last_price=last_bar.close,
+            prev_close=prev_close,
+            volume=day_vol,
+            quote_timestamp_utc=last_bar.bar_end_utc,
+            fetched_at_utc=last_bar.bar_end_utc,
+            source_provider=provider.provider_code,
+            is_delayed=False,
+            delay_seconds=0,
+        )
+        row = evaluate_instrument_order_flow(
+            inst=inst,
+            quote=quote,
+            flow_meta={},
+            bars=bars_up_to_d,
+            is_market_open=False,
+        )
+        if row is not None:
+            evaluated.append(row)
+
+    if not evaluated:
+        return None
+
+    evaluated.sort(key=lambda r: (r["conviction_score"], abs(r["buy_pct"] - 50.0)), reverse=True)
+    for idx, item in enumerate(evaluated, start=1):
+        item["rank"] = idx
+
+    total_buy = sum(int(i["total_buy_qty"]) for i in evaluated)
+    total_sell = sum(int(i["total_sell_qty"]) for i in evaluated)
+    tot_all = total_buy + total_sell
+    mkt_buy_pct = round((total_buy / tot_all) * 100.0, 1) if tot_all > 0 else 50.0
+    mkt_sell_pct = round(100.0 - mkt_buy_pct, 1)
+    sentiment = (
+        "STRONG BUYERS"
+        if mkt_buy_pct >= 58.0
+        else "BUYERS EDGE"
+        if mkt_buy_pct >= 52.0
+        else "STRONG SELLERS"
+        if mkt_sell_pct >= 58.0
+        else "SELLERS EDGE"
+        if mkt_sell_pct >= 52.0
+        else "BALANCED FLOW"
+    )
+    bull_items = [i for i in evaluated if i["bias"] == "BULL"]
+    bear_items = [i for i in evaluated if i["bias"] == "BEAR"]
+
+    sector_acc: dict[str, dict[str, Any]] = {}
+    for i in evaluated:
+        sec = i["sector"] or "Equity"
+        rec = sector_acc.setdefault(
+            sec,
+            {"sector": sec, "bullish_count": 0, "bearish_count": 0, "buy_qty": 0, "sell_qty": 0},
+        )
+        if i["bias"] == "BULL":
+            rec["bullish_count"] += 1
+        else:
+            rec["bearish_count"] += 1
+        rec["buy_qty"] += int(i["total_buy_qty"])
+        rec["sell_qty"] += int(i["total_sell_qty"])
+
+    sectors: list[dict[str, Any]] = []
+    for sec, rec in sector_acc.items():
+        s_tot = max(1, rec["buy_qty"] + rec["sell_qty"])
+        sectors.append(
+            {
+                "sector": sec,
+                "bullish_count": rec["bullish_count"],
+                "bearish_count": rec["bearish_count"],
+                "buy_pct": round((rec["buy_qty"] / s_tot) * 100.0, 1),
+                "net_imbalance_pct": round(((rec["buy_qty"] - rec["sell_qty"]) / s_tot) * 100.0, 1),
+            }
+        )
+    sectors.sort(key=lambda s: s["net_imbalance_pct"], reverse=True)
+
+    return {
+        "market_code": market_code.value,
+        "timeframe": timeframe,
+        "source_provider": provider.provider_code,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "summary": {
+            "total_stocks": len(evaluated),
+            "bullish_count": len(bull_items),
+            "bearish_count": len(bear_items),
+            "total_buy_qty": total_buy,
+            "total_sell_qty": total_sell,
+            "market_buy_pct": mkt_buy_pct,
+            "market_sell_pct": mkt_sell_pct,
+            "sentiment_label": sentiment,
+        },
+        "sectors": sectors,
+        "top_bull": bull_items[:4],
+        "top_bear": bear_items[:4],
+        "items": evaluated,
+    }
+
+
+def fetch_market_order_blocks_history(
+    market_code: MarketCode,
+    *,
+    timeframe: str = "5m",
+    days: int = 7,
+    providers: dict[MarketCode, MarketDataProvider],
+    monitor: ProviderHealthMonitor,
+    db: DbSession | None = None,
+) -> dict[str, Any]:
+    """Return Previous Days' Top High-Conviction Order Flow lists from persisted snapshots and historical bars."""
+    provider = providers.get(market_code)
+    if provider is None:
+        raise APIError(
+            status_code=503,
+            code="PROVIDER_UNAVAILABLE",
+            message=f"No market data provider configured for {market_code.value}.",
+        )
+
+    local_tz = _market_local_tz(market_code)
+    now_utc = datetime.now(timezone.utc)
+    today_local = now_utc.astimezone(local_tz).date()
+    prefix = f"ob_history:{market_code.value}:{timeframe}:"
+
+    saved_by_date: dict[str, dict[str, Any]] = {}
+    if db is not None:
+        rows = db.scalars(
+            select(SystemSetting).where(SystemSetting.key.like(f"{prefix}%"))
+        ).all()
+        for row in rows:
+            val = dict(row.value or {})
+            sdate = str(val.get("session_date") or row.key.removeprefix(prefix))
+            if sdate and (val.get("top_bull") or val.get("top_bear") or val.get("top_stocks")):
+                saved_by_date[sdate] = val
+
+    # Identify historical trading dates available from bars cache (or sync a fast batch if cold)
+    from domain.models import AssetType
+
+    equities = [
+        inst
+        for inst in provider.get_universe(market_code)
+        if inst.asset_type in {AssetType.EQUITY.value, AssetType.ETF.value}
+    ]
+    bars_by_inst: dict[str, list[Any]] = {}
+    missing_equities: list[Any] = []
+    now_ts = time.time()
+    for inst in equities:
+        bkey = (provider.provider_code, inst.instrument_id, timeframe)
+        with _ORDER_BLOCK_LOCK:
+            cached = _ORDER_BLOCK_BARS_CACHE.get(bkey)
+        ordered = list(cached[1]) if (cached and cached[1]) else []
+        if not ordered and hasattr(provider, "_bars_cache"):
+            prov_c = getattr(provider, "_bars_cache", {}).get((inst.instrument_id, timeframe))
+            if prov_c and prov_c[2]:
+                ordered = sorted(prov_c[2], key=lambda b: b.bar_start_utc)
+        if ordered:
+            bars_by_inst[inst.instrument_id] = ordered
+        else:
+            missing_equities.append(inst)
+
+    lookback_days = 60 if timeframe == "1d" else (14 if timeframe == "15m" else 10)
+    start_utc = now_utc - timedelta(days=lookback_days)
+    warm_key = (market_code.value, timeframe)
+    with _ORDER_BLOCK_LOCK:
+        is_warming_now = warm_key in _ORDER_BLOCK_WARMING_KEYS
+
+    if provider.provider_code == "mock" and missing_equities:
+        for inst in missing_equities:
+            try:
+                bars = provider.get_bars(inst, timeframe, start_utc, now_utc)
+            except ProviderUnavailableError:
+                continue
+            ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+            if ordered:
+                bars_by_inst[inst.instrument_id] = ordered
+                with _ORDER_BLOCK_LOCK:
+                    _ORDER_BLOCK_BARS_CACHE[(provider.provider_code, inst.instrument_id, timeframe)] = (
+                        now_ts,
+                        ordered,
+                    )
+    elif len(bars_by_inst) < 6 and missing_equities and not is_warming_now and not saved_by_date:
+        sync_limit = 6
+        for inst in missing_equities[:sync_limit]:
+            try:
+                bars = provider.get_bars(inst, timeframe, start_utc, now_utc)
+            except ProviderUnavailableError:
+                continue
+            ordered = sorted(bars, key=lambda b: b.bar_start_utc)
+            if ordered:
+                bars_by_inst[inst.instrument_id] = ordered
+                with _ORDER_BLOCK_LOCK:
+                    _ORDER_BLOCK_BARS_CACHE[(provider.provider_code, inst.instrument_id, timeframe)] = (
+                        now_ts,
+                        ordered,
+                    )
+        if len(missing_equities) > sync_limit:
+            _schedule_ob_bars_warmup(
+                market_code=market_code,
+                timeframe=timeframe,
+                provider=provider,
+                equities=missing_equities[sync_limit:],
+                start_utc=start_utc,
+                now=now_utc,
+            )
+    elif missing_equities and not is_warming_now:
+        _schedule_ob_bars_warmup(
+            market_code=market_code,
+            timeframe=timeframe,
+            provider=provider,
+            equities=missing_equities,
+            start_utc=start_utc,
+            now=now_utc,
+        )
+
+    prev_dates_set: set[date] = set()
+    for blist in bars_by_inst.values():
+        for b in blist:
+            d = b.bar_start_utc.astimezone(local_tz).date()
+            if d < today_local:
+                prev_dates_set.add(d)
+
+    # Also ensure any previously persisted past days are included
+    for sdate_str in saved_by_date:
+        try:
+            d_parsed = date.fromisoformat(sdate_str)
+            if d_parsed < today_local:
+                prev_dates_set.add(d_parsed)
+        except ValueError:
+            pass
+
+    target_prev_dates = sorted(prev_dates_set, reverse=True)[:days]
+    history_days: list[dict[str, Any]] = []
+    cached_bar_stock_count = len(bars_by_inst)
+
+    for d in target_prev_dates:
+        sdate_str = d.isoformat()
+        existing = saved_by_date.get(sdate_str)
+        existing_mode = str((existing or {}).get("snapshot_mode") or "")
+        existing_total = int(((existing or {}).get("summary") or {}).get("total_stocks") or 0)
+        needs_upgrade = (
+            existing is None
+            or (existing_mode == "HISTORICAL_BARS" and cached_bar_stock_count > existing_total + 5)
+        )
+        if not needs_upgrade and existing is not None:
+            history_days.append(existing)
+            continue
+
+        reconstructed = _build_historical_day_from_bars(
+            market_code=market_code,
+            timeframe=timeframe,
+            provider=provider,
+            equities=equities,
+            bars_by_inst=bars_by_inst,
+            target_date=d,
+            local_tz=local_tz,
+        )
+        if reconstructed is not None:
+            compact = _compact_history_day_payload(
+                market_code=market_code,
+                timeframe=timeframe,
+                session_date=sdate_str,
+                snapshot_mode="HISTORICAL_BARS",
+                board_payload=reconstructed,
+            )
+            _persist_ob_history_snapshot(
+                db,
+                market_code=market_code,
+                timeframe=timeframe,
+                session_date=sdate_str,
+                snapshot_mode="HISTORICAL_BARS",
+                board_payload=reconstructed,
+            )
+            history_days.append(compact)
+        elif existing is not None:
+            history_days.append(existing)
+
+    # Sort newest session first
+    history_days.sort(key=lambda x: str(x.get("session_date") or ""), reverse=True)
+    return {
+        "market_code": market_code.value,
+        "timeframe": timeframe,
+        "source_provider": provider.provider_code,
+        "days": history_days[:days],
+    }
 
 
 def inspect_instrument_order_block(

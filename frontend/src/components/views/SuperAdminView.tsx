@@ -88,17 +88,17 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [newUserRole, setNewUserRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
   const [newUserCountry, setNewUserCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU">("IN");
-  const [newUserPlanCode, setNewUserPlanCode] = useState("india_pro_monthly_inr");
+  const [newUserPlanCode, setNewUserPlanCode] = useState("regular_beginner_inr");
   const [newUserDays, setNewUserDays] = useState("30");
   const [creatingUser, setCreatingUser] = useState(false);
 
   // Assign Plan drawer for existing user
   const [assigningUser, setAssigningUser] = useState<AdminUserItem | null>(null);
-  const [assignPlanCode, setAssignPlanCode] = useState("india_pro_monthly_inr");
+  const [assignPlanCode, setAssignPlanCode] = useState("regular_beginner_inr");
   const [assignDays, setAssignDays] = useState("30");
   const [assignSubmitting, setAssignSubmitting] = useState(false);
 
-  // Edit User drawer (Name, Email, Password, Role, Country)
+  // Edit User drawer (Name, Email, Password, Role, Country, Subscription Plan)
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
   const [editFullName, setEditFullName] = useState("");
   const [editEmail, setEditEmail] = useState("");
@@ -110,6 +110,8 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
   const [copiedPw, setCopiedPw] = useState(false);
   const [editRole, setEditRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
   const [editCountry, setEditCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER">("IN");
+  const [editPlanCode, setEditPlanCode] = useState("");
+  const [editPlanDays, setEditPlanDays] = useState("30");
   const [savingUserEdit, setSavingUserEdit] = useState(false);
   const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "ONLINE" | "PENDING" | "ACTIVE">("ALL");
   const [deletingUser, setDeletingUser] = useState<AdminUserItem | null>(null);
@@ -153,6 +155,14 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
           ? plansRes.value
           : plansRes.value.filter((pl) => pl.entitled_markets.includes("IN"));
         setPlans(filteredPlans);
+        if (filteredPlans.length > 0) {
+          setNewUserPlanCode((prev) =>
+            prev && filteredPlans.some((p) => p.code === prev) ? prev : filteredPlans[0].code
+          );
+          setAssignPlanCode((prev) =>
+            prev && filteredPlans.some((p) => p.code === prev) ? prev : filteredPlans[0].code
+          );
+        }
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load admin data");
@@ -242,6 +252,8 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
         | "AU"
         | "OTHER"
     );
+    setEditPlanCode(u.subscription?.plan_code || "");
+    setEditPlanDays("30");
   };
 
   const handleCopyRecoveredPassword = async (textToCopy: string) => {
@@ -290,6 +302,14 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
     if (editPassword) patch.new_password = editPassword;
     if (editRole !== editingUser.role) patch.role = editRole;
     if (editCountry !== editingUser.country_code) patch.country_code = editCountry;
+    if (
+      editRole === "subscriber" &&
+      editPlanCode &&
+      editPlanCode !== (editingUser.subscription?.plan_code || "")
+    ) {
+      patch.plan_code = editPlanCode;
+      patch.subscription_days = Math.max(1, parseInt(editPlanDays, 10) || 30);
+    }
 
     if (Object.keys(patch).length === 0) {
       setMessage("No changes detected.");
@@ -332,7 +352,7 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
         password: newUserPassword,
         role: newUserRole,
         country_code: newUserCountry,
-        plan_code: newUserPlanCode || null,
+        plan_code: newUserRole === "subscriber" ? newUserPlanCode || null : null,
         subscription_days: Math.max(1, parseInt(newUserDays, 10) || 30),
       });
       setMessage(
@@ -740,9 +760,13 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
                   <label className="text-muted-foreground block mb-1">Role</label>
                   <MoneyWellSelect
                     value={newUserRole}
-                    onChange={(val) =>
-                      setNewUserRole(val as "subscriber" | "admin" | "super_admin")
-                    }
+                    onChange={(val) => {
+                      const nextRole = val as "subscriber" | "admin" | "super_admin";
+                      setNewUserRole(nextRole);
+                      if (nextRole === "subscriber" && !newUserPlanCode && plans.length > 0) {
+                        setNewUserPlanCode(plans[0].code);
+                      }
+                    }}
                     className="w-full py-2 font-mono"
                     ariaLabel="New user role"
                     options={[
@@ -758,20 +782,28 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
                 </div>
 
                 <div>
-                  <label className="text-muted-foreground block mb-1">Initial Subscription Plan</label>
-                  <MoneyWellSelect
-                    value={newUserPlanCode}
-                    onChange={setNewUserPlanCode}
-                    className="w-full py-2 font-mono"
-                    ariaLabel="Initial subscription plan"
-                    options={[
-                      { value: "", label: "No plan (assign later)" },
-                      ...plans.map((pl) => ({
-                        value: pl.code,
-                        label: `${pl.name} (${pl.currency} ${pl.price_amount})`,
-                      })),
-                    ]}
-                  />
+                  <label className="text-muted-foreground block mb-1">
+                    Subscription Plan (Subscribers Only)
+                  </label>
+                  {newUserRole === "subscriber" ? (
+                    <MoneyWellSelect
+                      value={newUserPlanCode}
+                      onChange={setNewUserPlanCode}
+                      className="w-full py-2 font-mono"
+                      ariaLabel="Initial subscription plan"
+                      options={[
+                        ...plans.map((pl) => ({
+                          value: pl.code,
+                          label: `${pl.name} — ₹${Number(pl.price_amount)}`,
+                        })),
+                        { value: "", label: "No plan (assign later)" },
+                      ]}
+                    />
+                  ) : (
+                    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-emerald-400 font-mono text-[11px]">
+                      Full Access (Plan restriction applies to Subscribers only)
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -972,6 +1004,40 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
                     ]}
                   />
                 </div>
+                {editRole === "subscriber" && (
+                  <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-border/50">
+                    <div className="sm:col-span-2">
+                      <label className="text-muted-foreground block mb-1">
+                        Subscription Plan (Subscriber Tier Access)
+                      </label>
+                      <MoneyWellSelect
+                        value={editPlanCode}
+                        onChange={setEditPlanCode}
+                        className="w-full py-2 font-mono"
+                        ariaLabel="Edit user subscription plan"
+                        options={[
+                          { value: "", label: "Keep current / Unchanged" },
+                          ...plans.map((pl) => ({
+                            value: pl.code,
+                            label: `${pl.name} — ₹${Number(pl.price_amount)}`,
+                          })),
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-muted-foreground block mb-1">Plan Duration (Days)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        disabled={!editPlanCode || editPlanCode === (editingUser?.subscription?.plan_code || "")}
+                        value={editPlanDays}
+                        onChange={(e) => setEditPlanDays(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent disabled:opacity-40"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {editPassword && (
@@ -1535,7 +1601,26 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
 
       {/* Tab 5: Plan Configurator */}
       {activeTab === "plans" && (
-        <div className="space-y-6 max-w-2xl">
+        <div className="space-y-6 max-w-3xl">
+          <div className="rounded-xl border border-border bg-card p-5 space-y-3">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-accent" />
+              Active Subscriber Plans ({plans.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              {plans.map((pl) => (
+                <div key={pl.id} className="rounded-lg border border-border bg-background/60 p-3 space-y-1">
+                  <div className="font-bold text-foreground">{pl.name}</div>
+                  <div className="font-mono text-accent font-semibold">
+                    {formatCurrencyPrice(pl.price_amount, pl.currency as "INR" | "USD")} / {pl.billing_interval}
+                  </div>
+                  <div className="text-[10px] font-mono text-muted-foreground">{pl.code}</div>
+                  <p className="text-[11px] text-muted-foreground leading-snug pt-1">{pl.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <form onSubmit={handleCreatePlan} className="rounded-xl border border-border bg-card p-5 space-y-4">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <Plus className="h-4 w-4 text-accent" />

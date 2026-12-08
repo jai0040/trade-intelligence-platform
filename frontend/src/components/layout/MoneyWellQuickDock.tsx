@@ -9,16 +9,19 @@ interface MoneyWellQuickDockProps {
   activeNav: NavSectionId;
   onNavigate: (nav: NavSectionId) => void;
   onOpenSearch?: () => void;
+  restrictedNav?: string[];
 }
 
 export function MoneyWellQuickDock({
   activeNav,
   onNavigate,
   onOpenSearch,
+  restrictedNav = [],
 }: MoneyWellQuickDockProps) {
   const [open, setOpen] = useState(false);
+  const blocked = new Set(restrictedNav);
 
-  const actions: Array<{ id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const rawActions: Array<{ id: NavSectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "overview", label: "Dashboard", icon: LayoutDashboard },
     { id: "order-block", label: "Order Flow & Zones", icon: Layers },
     { id: "scanner", label: "Stock Scanner", icon: Radar },
@@ -26,6 +29,7 @@ export function MoneyWellQuickDock({
     { id: "stock-analysis", label: "Stock Analysis & Charts", icon: LineChart },
     { id: "performance", label: "Historical Performance", icon: BarChart3 },
   ];
+  const actions = rawActions.filter((item) => !blocked.has(item.id));
 
   return (
     <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2">

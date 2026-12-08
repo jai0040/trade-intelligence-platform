@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session as DbSession
 
 from app.authentication.dependencies import (
@@ -10,9 +12,13 @@ from app.authentication.dependencies import (
     get_app_settings,
     get_current_auth,
     get_db,
+    get_redis,
+    get_ws_manager,
     require_csrf,
 )
 from app.core.config import Settings
+from app.core.rate_limit import extract_client_ip
+from app.realtime.ws_manager import WebSocketManager
 from app.payments.schemas import (
     CheckoutRequest,
     CheckoutResponse,
@@ -64,15 +70,26 @@ def create_checkout(
 )
 def cancel_subscription(
     request_data: SubscriptionCancelRequest,
+    request: Request,
+    response: Response,
     auth: AuthContext = Depends(get_current_auth),
     db: DbSession = Depends(get_db),
+    redis_client: Any | None = Depends(get_redis),
+    ws_manager: WebSocketManager | None = Depends(get_ws_manager),
+    settings: Settings = Depends(get_app_settings),
 ) -> SubscriptionCancelResponse:
-    """Schedule user subscription cancellation at the end of the billing period."""
-    return cancel_user_subscription(
+    """Cancel user subscription and automatically deactivate their active session."""
+    result = cancel_user_subscription(
         db,
         user_id=auth.user.id,
         reason=request_data.reason,
+        redis_client=redis_client,
+        ws_manager=ws_manager,
+        ip_address=extract_client_ip(request),
     )
+    response.delete_cookie(key=settings.session_cookie_name, path="/")
+    response.delete_cookie(key=settings.csrf_cookie_name, path="/")
+    return result
 
 
 @router.get(

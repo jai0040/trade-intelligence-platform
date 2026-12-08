@@ -492,6 +492,17 @@ def admin_update_user(
         changed_fields.append("password")
         password_updated = True
 
+    updated_sub: Subscription | None = None
+    if payload.plan_code and payload.plan_code.strip():
+        updated_sub = _grant_subscription_plan(
+            db,
+            user=target,
+            plan_code=payload.plan_code,
+            duration_days=payload.subscription_days,
+            status="active",
+        )
+        changed_fields.append(f"plan:{payload.plan_code.strip().lower()}")
+
     if changed_fields:
         record_audit_event(
             db,
@@ -522,7 +533,7 @@ def admin_update_user(
     active_sess = db.execute(
         select(Session).where(Session.user_id == target.id, Session.status == "ACTIVE").limit(1)
     ).scalar_one_or_none()
-    sub = db.execute(
+    sub = updated_sub or db.execute(
         select(Subscription)
         .options(joinedload(Subscription.plan))
         .where(Subscription.user_id == target.id)

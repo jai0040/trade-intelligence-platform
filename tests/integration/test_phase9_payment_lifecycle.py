@@ -279,7 +279,7 @@ def test_payment_history_tenant_isolation_and_cancellation() -> None:
         assert hist_b["total"] == 0
         assert len(hist_b["items"]) == 0
 
-        # User A schedules subscription cancellation
+        # User A cancels subscription -> session is automatically deactivated
         cancel_res = client_a.post(
             "/api/v1/subscriptions/cancel",
             json={"reason": "Moving abroad"},
@@ -288,8 +288,8 @@ def test_payment_history_tenant_isolation_and_cancellation() -> None:
         assert cancel_res.status_code == 200
         cancel_data = cancel_res.json()
         assert cancel_data["cancel_at_period_end"] is True
+        assert cancel_data["status"] == "cancelled"
 
-        # User A still has entitled access until period end
-        sub_a = client_a.get("/api/v1/subscriptions/me").json()
-        assert sub_a["cancel_at_period_end"] is True
-        assert sub_a["is_entitled"] is True
+        # User A's session is automatically deactivated (401 on subsequent API calls)
+        sub_after_cancel = client_a.get("/api/v1/subscriptions/me")
+        assert sub_after_cancel.status_code == 401

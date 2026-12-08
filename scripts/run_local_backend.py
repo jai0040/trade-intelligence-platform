@@ -189,16 +189,28 @@ def seed_database(session_factory: Any) -> None:
             ]
             db.add_all(instruments)
 
-        # 3. Subscription Plans
-        existing_plan = db.query(SubscriptionPlan).first()
-        if not existing_plan:
-            plans = [
-                SubscriptionPlan(code="india_pro_monthly_inr", name="India Markets Pro (Monthly)", description="NSE & BSE AI trading intelligence signals, scanner, news, and alerts (Signals-Only).", currency="INR", price_amount=Decimal("1999.00"), billing_interval="monthly", grace_period_days=3, entitled_markets=["IN"], features={"ai_analyst_daily_queries": 50, "max_watchlists": 10}, is_active=True),
-                SubscriptionPlan(code="us_pro_monthly_usd", name="US Markets Pro (Monthly)", description="NASDAQ & NYSE AI trading intelligence signals, SEC filings, and Congressional PTR tracker.", currency="USD", price_amount=Decimal("29.00"), billing_interval="monthly", grace_period_days=3, entitled_markets=["US"], features={"ai_analyst_daily_queries": 50, "max_watchlists": 10}, is_active=True),
-                SubscriptionPlan(code="global_all_markets_monthly_inr", name="Global All-Markets Pro (Monthly INR)", description="Full access to both India (NSE/BSE) and US (NASDAQ/NYSE) markets billed in INR.", currency="INR", price_amount=Decimal("3499.00"), billing_interval="monthly", grace_period_days=3, entitled_markets=["IN", "US"], features={"ai_analyst_daily_queries": 120, "max_watchlists": 25}, is_active=True),
-                SubscriptionPlan(code="global_all_markets_monthly_usd", name="Global All-Markets Pro (Monthly USD)", description="Full access to both India (NSE/BSE) and US (NASDAQ/NYSE) markets billed in USD.", currency="USD", price_amount=Decimal("49.00"), billing_interval="monthly", grace_period_days=3, entitled_markets=["IN", "US"], features={"ai_analyst_daily_queries": 120, "max_watchlists": 25}, is_active=True),
-            ]
-            db.add_all(plans)
+        # 3. Subscription Plans (sync REGULAR 199, PLUS 499, PRO 699 & deactivate legacy placeholders)
+        from database.seeds.seed_initial import LEGACY_DEACTIVATED_PLAN_CODES, PLANS_SEED
+
+        for p_seed in PLANS_SEED:
+            existing_p = db.query(SubscriptionPlan).filter(SubscriptionPlan.code == p_seed["code"]).first()
+            if existing_p is None:
+                db.add(SubscriptionPlan(**p_seed, is_active=True))
+            else:
+                existing_p.name = str(p_seed["name"])
+                existing_p.description = str(p_seed["description"])
+                existing_p.currency = str(p_seed["currency"])
+                existing_p.price_amount = p_seed["price_amount"]
+                existing_p.billing_interval = str(p_seed["billing_interval"])
+                existing_p.grace_period_days = int(p_seed["grace_period_days"])
+                existing_p.entitled_markets = list(p_seed["entitled_markets"])
+                existing_p.features = dict(p_seed["features"])
+                existing_p.is_active = True
+
+        for legacy_code in LEGACY_DEACTIVATED_PLAN_CODES:
+            legacy_p = db.query(SubscriptionPlan).filter(SubscriptionPlan.code == legacy_code).first()
+            if legacy_p is not None:
+                legacy_p.is_active = False
 
         # 4. Super Admin user demo account
         admin_user = db.query(User).filter(User.email == "admin@tradeintel.com").first()

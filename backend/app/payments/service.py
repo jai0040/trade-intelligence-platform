@@ -13,7 +13,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession, joinedload
 
+from app.authentication.service import revoke_user_sessions
 from app.core.config import Settings
+from app.realtime.ws_manager import WebSocketManager
 from app.payments.crypto import (
     calculate_period_end_and_grace,
     generate_invoice_number,
@@ -126,8 +128,11 @@ def cancel_user_subscription(
     *,
     user_id: uuid.UUID,
     reason: str | None = None,
+    redis_client: Any | None = None,
+    ws_manager: WebSocketManager | None = None,
+    ip_address: str | None = None,
 ) -> SubscriptionCancelResponse:
-    """Schedule user subscription cancellation at the end of the current billing cycle."""
+    """Immediately cancel user's subscription and automatically deactivate active sessions."""
     stmt = (
         select(Subscription)
         .where(
@@ -145,16 +150,32 @@ def cancel_user_subscription(
         )
 
     now = datetime.now(timezone.utc)
+    sub.status = "cancelled"
     sub.cancel_at_period_end = True
     sub.cancelled_at = now
+    sub.current_period_end = now
+    sub.grace_until = None
     db.commit()
 
+    revoke_user_sessions(
+        db,
+        redis_client=redis_client,
+        ws_manager=ws_manager,
+        target_user_id=user_id,
+        actor_user_id=user_id,
+        action="SUBSCRIPTION_CANCEL_SESSION_REVOKED",
+        code="SESSION_REVOKED",
+        reason=reason or "Your subscription was cancelled. Your active session has been deactivated.",
+        revoked_by="user",
+        ip_address=ip_address,
+    )
+
     return SubscriptionCancelResponse(
-        status="cancellation_scheduled",
+        status="cancelled",
         cancel_at_period_end=True,
         cancelled_at=now,
-        current_period_end=sub.current_period_end,
-        message="Your subscription has been scheduled for cancellation. Access remains active until period end.",
+        current_period_end=now,
+        message="Your subscription has been cancelled and your active session has been deactivated.",
     )
 
 

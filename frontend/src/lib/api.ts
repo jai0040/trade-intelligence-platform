@@ -81,6 +81,11 @@ export interface UserProfile {
   subscription_status: "none" | "trialing" | "active" | "past_due" | "cancelled" | "expired";
   entitled_markets: Array<"IN" | "US">;
   last_login_at?: string | null;
+  plan_code?: string | null;
+  plan_name?: string | null;
+  plan_tier?: string;
+  restricted_nav?: string[];
+  feature_access?: Record<string, boolean>;
 }
 
 export interface DataFreshness {
@@ -639,12 +644,51 @@ export interface OrderBlockBoardResponse {
   items: OrderBlockItem[];
 }
 
+export interface OrderBlockHistoryDay {
+  session_date: string;
+  market_code: "IN" | "US";
+  timeframe: string;
+  source_provider: string;
+  snapshot_mode: "LIVE_SNAPSHOT" | "HISTORICAL_BARS" | string;
+  generated_at_utc: string;
+  summary: {
+    total_stocks: number;
+    bullish_count: number;
+    bearish_count: number;
+    total_buy_qty: number;
+    total_sell_qty: number;
+    market_buy_pct: number;
+    market_sell_pct: number;
+    sentiment_label: string;
+  };
+  sectors: OrderBlockSectorSummary[];
+  top_bull: OrderBlockItem[];
+  top_bear: OrderBlockItem[];
+  top_stocks: OrderBlockItem[];
+}
+
+export interface OrderBlockHistoryResponse {
+  market_code: "IN" | "US";
+  timeframe: string;
+  source_provider: string;
+  days: OrderBlockHistoryDay[];
+}
+
 export const fetchMarketOrderBlocks = (
   marketCode: "IN" | "US" = "IN",
   timeframe: "5m" | "15m" | "1d" = "5m"
 ) =>
   apiFetch<OrderBlockBoardResponse>(
     `/api/v1/markets/${marketCode}/order-blocks?timeframe=${timeframe}`
+  );
+
+export const fetchMarketOrderBlocksHistory = (
+  marketCode: "IN" | "US" = "IN",
+  timeframe: "5m" | "15m" | "1d" = "5m",
+  days = 7
+) =>
+  apiFetch<OrderBlockHistoryResponse>(
+    `/api/v1/markets/${marketCode}/order-blocks/history?timeframe=${timeframe}&days=${days}`
   );
 
 export const fetchInstrumentOrderBlock = (
@@ -1144,6 +1188,8 @@ export const updateAdminUser = (
     new_password?: string;
     role?: "subscriber" | "admin" | "super_admin";
     country_code?: "IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER";
+    plan_code?: string | null;
+    subscription_days?: number;
   }
 ) =>
   apiFetch<AdminUserItem>(`/api/v1/admin/users/${userId}`, {

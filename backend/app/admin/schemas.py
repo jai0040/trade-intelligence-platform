@@ -46,6 +46,8 @@ class AdminUserUpdateRequest(BaseModel):
     new_password: str | None = Field(default=None, min_length=10, max_length=128)
     role: Literal["subscriber", "admin", "super_admin"] | None = None
     country_code: Literal["IN", "US", "GB", "SG", "AE", "CA", "AU", "OTHER"] | None = None
+    plan_code: str | None = Field(default=None, max_length=64)
+    subscription_days: int = Field(default=30, ge=1, le=3650)
 
     @field_validator("email")
     @classmethod

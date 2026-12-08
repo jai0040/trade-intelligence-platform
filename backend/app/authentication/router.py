@@ -111,6 +111,11 @@ def register_endpoint(
         subscription_status=entitlement.subscription_status,
         entitled_markets=entitlement.entitled_markets,
         last_login_at=user.last_login_at,
+        plan_code=entitlement.plan_code,
+        plan_name=entitlement.plan_name,
+        plan_tier=entitlement.plan_tier,
+        restricted_nav=list(entitlement.restricted_nav),
+        feature_access=dict(entitlement.feature_access),
     )
 
 
@@ -164,6 +169,11 @@ def login_endpoint(
         subscription_status=entitlement.subscription_status,
         entitled_markets=entitlement.entitled_markets,
         last_login_at=result.user.last_login_at,
+        plan_code=entitlement.plan_code,
+        plan_name=entitlement.plan_name,
+        plan_tier=entitlement.plan_tier,
+        restricted_nav=list(entitlement.restricted_nav),
+        feature_access=dict(entitlement.feature_access),
     )
 
 
@@ -201,6 +211,11 @@ def me_endpoint(auth: AuthContext = Depends(get_current_auth)) -> UserProfileRes
         subscription_status=auth.subscription_status,
         entitled_markets=auth.entitled_markets,
         last_login_at=auth.user.last_login_at,
+        plan_code=auth.plan_code,
+        plan_name=auth.plan_name,
+        plan_tier=auth.plan_tier,
+        restricted_nav=list(auth.restricted_nav),
+        feature_access=dict(auth.feature_access),
     )
 
 

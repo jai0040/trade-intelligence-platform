@@ -53,4 +53,7 @@ def get_my_subscription(
         current_period_end=sub.current_period_end if sub else None,
         grace_until=sub.grace_until if sub else None,
         cancel_at_period_end=sub.cancel_at_period_end if sub else False,
+        plan_tier=entitlement.plan_tier,
+        restricted_nav=list(entitlement.restricted_nav),
+        feature_access=dict(entitlement.feature_access),
     )

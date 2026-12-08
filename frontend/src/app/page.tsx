@@ -215,11 +215,14 @@ export default function TradingIntelligenceDashboardPage() {
         setUser(u);
         setAuthChecked(true);
         void loadDashboardData();
-        // Jittered idle pre-warm of Order Flow & Zones + secondary chunks so tab clicks render in 0ms
+        // Jittered idle pre-warm of Order Flow & Zones + secondary chunks when plan allows it
         const prewarmDelay = 600 + Math.floor(Math.random() * 900);
+        const blocked = new Set(u.role === "subscriber" ? (u.restricted_nav ?? []) : []);
         window.setTimeout(() => {
-          void fetchSwrDeduped("order-blocks:IN:5m", () => fetchMarketOrderBlocks("IN", "5m"), 20_000).catch(() => {});
-          void import("@/components/views/OrderBlockFlowView");
+          if (!blocked.has("order-block")) {
+            void fetchSwrDeduped("order-blocks:IN:5m", () => fetchMarketOrderBlocks("IN", "5m"), 20_000).catch(() => {});
+            void import("@/components/views/OrderBlockFlowView");
+          }
           void import("@/components/views/StockAnalysisView");
         }, prewarmDelay);
       })
@@ -440,7 +443,52 @@ export default function TradingIntelligenceDashboardPage() {
             </button>
           </div>
 
-          {activeNav === "overview" ? (
+          {(() => {
+            const isRestrictedForSubscriber =
+              user.role === "subscriber" && (user.restricted_nav ?? []).includes(activeNav);
+            if (isRestrictedForSubscriber) {
+              const requiredPlanLabel =
+                activeNav === "opportunities"
+                  ? "PLUS (Most Popular) ₹499/mo or PRO (Premium) ₹699/mo"
+                  : "PRO (Premium) ₹699/mo";
+              return (
+                <section className="max-w-xl mx-auto my-10 rounded-2xl border border-amber-500/35 bg-card p-7 text-center space-y-4">
+                  <div className="mx-auto h-12 w-12 rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+                    <Lock className="h-5 w-5 text-amber-400" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="text-lg font-semibold">Plan Upgrade Required</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Your current plan (
+                      <span className="font-semibold text-foreground">
+                        {user.plan_name || "REGULAR (Beginner) ₹199"}
+                      </span>
+                      ) does not include this module. Upgrade to{" "}
+                      <span className="font-semibold text-accent">{requiredPlanLabel}</span> to unlock it.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveNav("subscription")}
+                      className="px-4 py-2 rounded-lg bg-accent text-accent-foreground text-xs font-semibold hover:opacity-90"
+                    >
+                      Upgrade Plan in Subscription &amp; Billing →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNav("overview")}
+                      className="px-3.5 py-2 rounded-lg border border-border text-xs hover:bg-muted"
+                    >
+                      Back to Dashboard
+                    </button>
+                  </div>
+                </section>
+              );
+            }
+            return null;
+          })() ?? (
+          activeNav === "overview" ? (
             <OverviewView
               marketScope={marketScope}
               marketStatuses={marketStatuses}
@@ -449,7 +497,13 @@ export default function TradingIntelligenceDashboardPage() {
               news={news}
               performance={performance}
               onSelectSignal={setSelectedSignal}
-              onOpenScanner={() => setActiveNav("opportunities")}
+              onOpenScanner={() =>
+                setActiveNav(
+                  user.role === "subscriber" && (user.restricted_nav ?? []).includes("opportunities")
+                    ? "scanner"
+                    : "opportunities"
+                )
+              }
             />
           ) : activeNav === "market-overview" ? (
             <MarketOverviewView
@@ -546,7 +600,8 @@ export default function TradingIntelligenceDashboardPage() {
             <SuperAdminView currentUser={user} />
           ) : activeNav === "subscription" ? (
             <SubscriptionBillingView user={user} onRefresh={loadDashboardData} />
-          ) : null}
+          ) : null
+          )}
         </div>
       )}
 

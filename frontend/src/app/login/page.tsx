@@ -22,7 +22,9 @@ function LoginFormContent() {
       ? "You were signed out because your account was signed in from another device or browser."
       : reason === "session_revoked"
         ? "Your session was revoked. Please sign in again."
-        : null;
+        : reason === "subscription_cancelled"
+          ? "Your subscription plan was cancelled and your session has been automatically deactivated."
+          : null;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

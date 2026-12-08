@@ -96,50 +96,70 @@ SYSTEM_SETTINGS_SEED = {
 
 PLANS_SEED = [
     {
-        "code": "india_pro_monthly_inr",
-        "name": "India Markets Pro (Monthly)",
-        "description": "NSE & BSE AI trading intelligence signals, scanner, news, and alerts (Signals-Only).",
+        "code": "regular_beginner_inr",
+        "name": "REGULAR (Beginner)",
+        "description": "Essential market suite: Dashboard, India Market, Market Overview, Stock Scanner, Charts, Portfolio, Journal, Performance, News & Notifications.",
         "currency": "INR",
-        "price_amount": Decimal("1999.00"),
+        "price_amount": Decimal("199.00"),
         "billing_interval": "monthly",
         "grace_period_days": 3,
         "entitled_markets": ["IN"],
-        "features": {"ai_analyst_daily_queries": 50, "max_watchlists": 10},
+        "features": {
+            "tier": "regular",
+            "badge": "Beginner",
+            "trading_opportunities": False,
+            "order_flow_zones": False,
+            "pro_zone_desk": False,
+            "restricted_nav": ["opportunities", "order-block", "pro-desk"],
+            "max_watchlists": 5,
+        },
     },
     {
-        "code": "us_pro_monthly_usd",
-        "name": "US Markets Pro (Monthly)",
-        "description": "NASDAQ & NYSE AI trading intelligence signals, SEC filings, and Congressional PTR tracker.",
-        "currency": "USD",
-        "price_amount": Decimal("29.00"),
-        "billing_interval": "monthly",
-        "grace_period_days": 3,
-        "entitled_markets": ["US"],
-        "features": {"ai_analyst_daily_queries": 50, "max_watchlists": 10},
-    },
-    {
-        "code": "global_all_markets_monthly_inr",
-        "name": "Global All-Markets Pro (Monthly INR)",
-        "description": "Full access to both India (NSE/BSE) and US (NASDAQ/NYSE) markets billed in INR.",
+        "code": "plus_popular_inr",
+        "name": "PLUS (Most Popular)",
+        "description": "Everything in REGULAR plus live Trading Opportunities and high-conviction signal setups.",
         "currency": "INR",
-        "price_amount": Decimal("3499.00"),
+        "price_amount": Decimal("499.00"),
         "billing_interval": "monthly",
         "grace_period_days": 3,
-        "entitled_markets": ["IN", "US"],
-        "features": {"ai_analyst_daily_queries": 120, "max_watchlists": 25},
+        "entitled_markets": ["IN"],
+        "features": {
+            "tier": "plus",
+            "badge": "Most Popular",
+            "trading_opportunities": True,
+            "order_flow_zones": False,
+            "pro_zone_desk": False,
+            "restricted_nav": ["order-block", "pro-desk"],
+            "max_watchlists": 15,
+        },
     },
     {
-        "code": "global_all_markets_monthly_usd",
-        "name": "Global All-Markets Pro (Monthly USD)",
-        "description": "Full access to both India (NSE/BSE) and US (NASDAQ/NYSE) markets billed in USD.",
-        "currency": "USD",
-        "price_amount": Decimal("49.00"),
+        "code": "pro_premium_inr",
+        "name": "PRO (Premium)",
+        "description": "Full institutional intelligence: Trading Opportunities, Live Order Flow & Zones, Pro Zone & AI Desk + Backtest Lab.",
+        "currency": "INR",
+        "price_amount": Decimal("699.00"),
         "billing_interval": "monthly",
         "grace_period_days": 3,
-        "entitled_markets": ["IN", "US"],
-        "features": {"ai_analyst_daily_queries": 120, "max_watchlists": 25},
+        "entitled_markets": ["IN"],
+        "features": {
+            "tier": "pro",
+            "badge": "Premium",
+            "trading_opportunities": True,
+            "order_flow_zones": True,
+            "pro_zone_desk": True,
+            "restricted_nav": [],
+            "max_watchlists": 30,
+        },
     },
 ]
+
+LEGACY_DEACTIVATED_PLAN_CODES = (
+    "india_pro_monthly_inr",
+    "us_pro_monthly_usd",
+    "global_all_markets_monthly_inr",
+    "global_all_markets_monthly_usd",
+)
 
 
 def seed_all(db: Session) -> dict[str, int]:
@@ -172,9 +192,25 @@ def seed_all(db: Session) -> dict[str, int]:
             inserted["settings"] += 1
 
     for item in PLANS_SEED:
-        if db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.code == item["code"])) is None:
-            db.add(SubscriptionPlan(**item))
+        existing_plan = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.code == item["code"]))
+        if existing_plan is None:
+            db.add(SubscriptionPlan(**item, is_active=True))
             inserted["plans"] += 1
+        else:
+            existing_plan.name = item["name"]
+            existing_plan.description = item["description"]
+            existing_plan.currency = item["currency"]
+            existing_plan.price_amount = item["price_amount"]
+            existing_plan.billing_interval = item["billing_interval"]
+            existing_plan.grace_period_days = item["grace_period_days"]
+            existing_plan.entitled_markets = list(item["entitled_markets"])
+            existing_plan.features = dict(item["features"])
+            existing_plan.is_active = True
+
+    for legacy_code in LEGACY_DEACTIVATED_PLAN_CODES:
+        legacy_plan = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.code == legacy_code))
+        if legacy_plan is not None:
+            legacy_plan.is_active = False
 
     db.commit()
     return inserted

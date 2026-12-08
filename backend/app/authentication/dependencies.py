@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Depends, Request
@@ -26,6 +26,11 @@ class AuthContext:
     subscription_status: str
     entitled_markets: list[str]
     is_entitled: bool
+    plan_code: str | None = None
+    plan_name: str | None = None
+    plan_tier: str = "regular"
+    restricted_nav: tuple[str, ...] = ()
+    feature_access: dict[str, bool] = field(default_factory=dict)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -87,6 +92,11 @@ def get_current_auth(
         subscription_status=entitlement.subscription_status,
         entitled_markets=entitlement.entitled_markets,
         is_entitled=entitlement.is_entitled,
+        plan_code=entitlement.plan_code,
+        plan_name=entitlement.plan_name,
+        plan_tier=entitlement.plan_tier,
+        restricted_nav=entitlement.restricted_nav,
+        feature_access=entitlement.feature_access,
     )
 
 

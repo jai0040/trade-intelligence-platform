@@ -189,9 +189,14 @@ export function AppShell({
     triggerGoldSweepBeam();
   };
 
+  const restrictedSet = new Set(
+    user?.role === "subscriber" ? (user.restricted_nav ?? []) : []
+  );
+
   const visibleNav = SUBSCRIBER_NAV.filter((item) => {
     if (item.hiddenInSidebar) return false;
     if (!ENABLE_US_MARKET && item.id === "us-market") return false;
+    if (restrictedSet.has(item.id)) return false;
     if (item.superAdminOnly) return user?.role === "super_admin";
     return !item.adminOnly || user?.role === "super_admin" || user?.role === "admin";
   }).map((item) =>
@@ -625,6 +630,7 @@ export function AppShell({
           activeNav={activeNav}
           onNavigate={handleNavSelect}
           onOpenSearch={onInspectSymbol ? () => setQuickSearchOpen(true) : undefined}
+          restrictedNav={user.role === "subscriber" ? (user.restricted_nav ?? []) : []}
         />
       )}
 

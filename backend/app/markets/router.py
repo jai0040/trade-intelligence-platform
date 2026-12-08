@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.authentication.dependencies import AuthContext, get_app_settings, get_current_auth, get_db, require_csrf
 from app.core.config import Settings
+from app.core.errors import APIError
 from app.markets.schemas import (
     IndexSnapshotResponse,
     InstrumentBarsResponse,
@@ -26,6 +27,7 @@ from app.markets.service import (
     fetch_instrument_quote,
     fetch_market_indices,
     fetch_market_order_blocks,
+    fetch_market_order_blocks_history,
     inspect_instrument_order_block,
     list_instruments_by_segment,
     run_instrument_backtest,
@@ -198,19 +200,56 @@ def get_instrument_dossier_endpoint(
     return InstrumentDossierResponse(**payload)
 
 
+def _require_subscriber_feature(auth: AuthContext, feature_key: str, feature_label: str) -> None:
+    """Enforce subscription tier access for subscriber accounts only."""
+    if auth.role_code != "subscriber":
+        return
+    if not auth.feature_access.get(feature_key, False):
+        raise APIError(
+            status_code=403,
+            code="PLAN_UPGRADE_REQUIRED",
+            message=f"{feature_label} requires an upgraded Subscription Plan (PRO Premium ₹699/month).",
+            details={"required_feature": feature_key, "plan_tier": auth.plan_tier},
+        )
+
+
 @router.get("/markets/{market_code}/order-blocks")
 def get_market_order_blocks_endpoint(
     market_code: Literal["IN", "US"],
     request: Request,
     timeframe: Literal["5m", "15m", "1d"] = Query(default="5m"),
-    _auth: AuthContext = Depends(get_current_auth),
+    db: DbSession = Depends(get_db),
+    auth: AuthContext = Depends(get_current_auth),
 ) -> dict[str, object]:
     """Return live Buyer/Seller Order Book depth, Futures OI Build-Up, and Order Block zones."""
+    _require_subscriber_feature(auth, "order_flow_zones", "Order Flow & Zones")
     return fetch_market_order_blocks(
         MarketCode(market_code),
         timeframe=timeframe,
         providers=_get_providers(request),
         monitor=_get_health_monitor(request),
+        db=db,
+    )
+
+
+@router.get("/markets/{market_code}/order-blocks/history")
+def get_market_order_blocks_history_endpoint(
+    market_code: Literal["IN", "US"],
+    request: Request,
+    timeframe: Literal["5m", "15m", "1d"] = Query(default="5m"),
+    days: int = Query(default=7, ge=1, le=30),
+    db: DbSession = Depends(get_db),
+    auth: AuthContext = Depends(get_current_auth),
+) -> dict[str, Any]:
+    """Return Previous Days' Top High-Conviction Bullish & Bearish Order Flow lists."""
+    _require_subscriber_feature(auth, "order_flow_zones", "Order Flow & Zones")
+    return fetch_market_order_blocks_history(
+        MarketCode(market_code),
+        timeframe=timeframe,
+        days=days,
+        providers=_get_providers(request),
+        monitor=_get_health_monitor(request),
+        db=db,
     )
 
 
@@ -220,9 +259,10 @@ def inspect_market_order_block_endpoint(
     request: Request,
     instrument_id: str = Query(..., min_length=1, max_length=64),
     timeframe: Literal["5m", "15m", "1d"] = Query(default="5m"),
-    _auth: AuthContext = Depends(get_current_auth),
+    auth: AuthContext = Depends(get_current_auth),
 ) -> dict[str, object]:
     """Compute live Order Flow, Order Block Zones, VWAP & Pivots on-demand for any catalog symbol."""
+    _require_subscriber_feature(auth, "order_flow_zones", "Order Flow & Zones")
     return inspect_instrument_order_block(
         instrument_id,
         timeframe=timeframe,
@@ -243,10 +283,11 @@ def get_instrument_pro_analytics_endpoint(
     instrument_id: str,
     request: Request,
     timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "1d"] = Query(default="5m"),
-    _auth: AuthContext = Depends(get_current_auth),
+    auth: AuthContext = Depends(get_current_auth),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
     """Return full Pro Zone Desk overlays, Institutional Candles, Session Delta Tape, AI Regime & Ensemble score."""
+    _require_subscriber_feature(auth, "pro_zone_desk", "Pro Zone & AI Desk")
     return fetch_instrument_pro_analytics(
         instrument_id,
         timeframe=timeframe,
@@ -264,10 +305,11 @@ def run_instrument_backtest_endpoint(
     instrument_id: str,
     payload: BacktestRunRequest,
     request: Request,
-    _auth: AuthContext = Depends(get_current_auth),
+    auth: AuthContext = Depends(get_current_auth),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, Any]:
     """Run Signals-Only historical strategy backtest for any Equity, Index, NFO Futures, or MCX Commodity."""
+    _require_subscriber_feature(auth, "pro_zone_desk", "Pro Zone & AI Desk")
     return run_instrument_backtest(
         instrument_id,
         strategy=payload.strategy,

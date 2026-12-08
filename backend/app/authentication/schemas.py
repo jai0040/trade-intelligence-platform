@@ -76,6 +76,11 @@ class UserProfileResponse(BaseModel):
     subscription_status: str
     entitled_markets: list[str]
     last_login_at: datetime | None = None
+    plan_code: str | None = None
+    plan_name: str | None = None
+    plan_tier: str = "regular"
+    restricted_nav: list[str] = Field(default_factory=list)
+    feature_access: dict[str, bool] = Field(default_factory=dict)
 
 
 class MessageResponse(BaseModel):

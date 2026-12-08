@@ -15,7 +15,7 @@ for p in (str(ROOT), str(ROOT / "backend"), str(ROOT / "trading-engine")):
 from data_providers.freshness import ProviderHealthMonitor
 from data_providers.mock_provider import MockMarketDataProvider
 from domain.models import ExchangeCode, Instrument, MarketCode, OHLCVBar, QuoteSnapshot
-from app.markets.service import fetch_market_order_blocks
+from app.markets.service import fetch_market_order_blocks, fetch_market_order_blocks_history
 from signal_engine.order_block import evaluate_instrument_order_flow
 
 
@@ -214,3 +214,25 @@ def test_flat_tick_with_bullish_candles_and_passive_ask_wall_does_not_flip_to_se
     assert cold_res is not None
     assert cold_res["bias"] == "BULL"
     assert len(cold_res["sparkline"]) == 6
+
+
+def test_order_flow_history_reconstructs_previous_days() -> None:
+    mock = MockMarketDataProvider()
+    monitor = ProviderHealthMonitor()
+    # Warm board bars and fetch previous days' history using 1d bars
+    hist = fetch_market_order_blocks_history(
+        MarketCode.IN,
+        timeframe="1d",
+        days=5,
+        providers={MarketCode.IN: mock},
+        monitor=monitor,
+        db=None,
+    )
+    assert hist["market_code"] == "IN"
+    assert hist["timeframe"] == "1d"
+    assert len(hist["days"]) > 0
+    first_day = hist["days"][0]
+    assert first_day["summary"]["total_stocks"] > 0
+    assert len(first_day["top_bull"]) <= 4
+    assert len(first_day["top_bear"]) <= 4
+    assert len(first_day["top_stocks"]) > 0
