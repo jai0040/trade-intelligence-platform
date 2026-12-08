@@ -19,10 +19,12 @@ import {
 import type { MarketScope } from "@/components/layout/AppShell";
 import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 import {
+  fetchInstrumentCatalog,
   fetchInstrumentProAnalytics,
   runInstrumentBacktest,
   searchInstruments,
   type BacktestResult,
+  type CatalogSegment,
   type ChartTimeframe,
   type InstrumentProAnalyticsResponse,
   type InstrumentSummary,
@@ -46,18 +48,21 @@ interface ProZoneDeskViewProps {
   marketScope: MarketScope;
 }
 
-type DeskSegment = "FLAGSHIP" | "MCX" | "NFO" | "NIFTY50" | "BROAD_IN";
+type DeskSegment = CatalogSegment;
 
-const DESK_SEGMENT_TABS: Array<{ id: DeskSegment; label: string }> = [
-  { id: "FLAGSHIP", label: "All Flagships" },
-  { id: "MCX", label: "MCX Commodities" },
-  { id: "NFO", label: "NFO Futures" },
-  { id: "NIFTY50", label: "Nifty 50" },
-  { id: "BROAD_IN", label: "Midcap & Broad NSE" },
+const DESK_SEGMENT_OPTIONS: Array<{ value: DeskSegment; label: string }> = [
+  { value: "ALL", label: "Segment: Flagship & All Markets" },
+  { value: "NIFTY50", label: "Segment: Nifty 50 (50 Stocks)" },
+  { value: "NIFTY100", label: "Segment: Nifty 100 / Next 50" },
+  { value: "FUTURE_STOCKS", label: "Segment: Future Stocks (NFO FUTSTK)" },
+  { value: "INDEX_FUTURES", label: "Segment: Index Futures (NFO FUTIDX)" },
+  { value: "MCX", label: "Segment: MCX Commodities" },
+  { value: "GLOBAL_SPOT", label: "Segment: Global Spot (XAUUSD / Oil / FX)" },
 ];
 
 const DESK_PICKS_BY_SEGMENT: Record<DeskSegment, Array<{ id: string; label: string; tag: string }>> = {
-  FLAGSHIP: [
+  ALL: [
+    { id: "in_global_xauusd", label: "XAUUSD", tag: "SPOT" },
     { id: "in_nifty50", label: "NIFTY 50", tag: "IDX" },
     { id: "in_nfo_nifty", label: "NIFTY FUT", tag: "NFO" },
     { id: "in_nfo_banknifty", label: "BANKNIFTY FUT", tag: "NFO" },
@@ -65,7 +70,14 @@ const DESK_PICKS_BY_SEGMENT: Record<DeskSegment, Array<{ id: string; label: stri
     { id: "in_mcx_crudeoil", label: "CRUDEOIL", tag: "MCX" },
     { id: "in_reliance", label: "RELIANCE", tag: "NSE" },
     { id: "in_tcs", label: "TCS", tag: "NSE" },
-    { id: "in_hal", label: "HAL", tag: "DEF" },
+  ],
+  GLOBAL_SPOT: [
+    { id: "in_global_xauusd", label: "XAUUSD", tag: "GOLD" },
+    { id: "in_global_xagusd", label: "XAGUSD", tag: "SLV" },
+    { id: "in_global_usoil", label: "USOIL", tag: "WTI" },
+    { id: "in_global_natgasusd", label: "NATGASUSD", tag: "NG" },
+    { id: "in_global_usdinr", label: "USDINR", tag: "FX" },
+    { id: "in_global_eurusd", label: "EURUSD", tag: "FX" },
   ],
   MCX: [
     { id: "in_mcx_gold", label: "GOLD", tag: "MCX" },
@@ -76,15 +88,22 @@ const DESK_PICKS_BY_SEGMENT: Record<DeskSegment, Array<{ id: string; label: stri
     { id: "in_mcx_copper", label: "COPPER", tag: "MCX" },
     { id: "in_mcx_zinc", label: "ZINC", tag: "MCX" },
   ],
-  NFO: [
+  INDEX_FUTURES: [
     { id: "in_nfo_nifty", label: "NIFTY FUT", tag: "IDX" },
     { id: "in_nfo_banknifty", label: "BANKNIFTY FUT", tag: "IDX" },
     { id: "in_nfo_finnifty", label: "FINNIFTY FUT", tag: "IDX" },
     { id: "in_nfo_midcpnifty", label: "MIDCPNIFTY FUT", tag: "IDX" },
-    { id: "in_nfo_reliance", label: "RELIANCE FUT", tag: "STK" },
-    { id: "in_nfo_tcs", label: "TCS FUT", tag: "STK" },
-    { id: "in_nfo_hdfcbank", label: "HDFCBANK FUT", tag: "STK" },
-    { id: "in_nfo_hal", label: "HAL FUT", tag: "STK" },
+    { id: "in_nfo_niftynxt50", label: "NIFTYNXT50 FUT", tag: "IDX" },
+  ],
+  FUTURE_STOCKS: [
+    { id: "in_nfo_reliance", label: "RELIANCE FUT", tag: "FUT" },
+    { id: "in_nfo_tcs", label: "TCS FUT", tag: "FUT" },
+    { id: "in_nfo_hdfcbank", label: "HDFCBANK FUT", tag: "FUT" },
+    { id: "in_nfo_icicibank", label: "ICICIBANK FUT", tag: "FUT" },
+    { id: "in_nfo_sbin", label: "SBIN FUT", tag: "FUT" },
+    { id: "in_nfo_hal", label: "HAL FUT", tag: "FUT" },
+    { id: "in_nfo_tatasteel", label: "TATASTEEL FUT", tag: "FUT" },
+    { id: "in_nfo_infy", label: "INFY FUT", tag: "FUT" },
   ],
   NIFTY50: [
     { id: "in_reliance", label: "RELIANCE", tag: "ENG" },
@@ -96,7 +115,7 @@ const DESK_PICKS_BY_SEGMENT: Record<DeskSegment, Array<{ id: string; label: stri
     { id: "in_tatasteel", label: "TATASTEEL", tag: "MTL" },
     { id: "in_tmpv", label: "TMPV", tag: "AUTO" },
   ],
-  BROAD_IN: [
+  NIFTY100: [
     { id: "in_hal", label: "HAL", tag: "DEF" },
     { id: "in_bel", label: "BEL", tag: "DEF" },
     { id: "in_mazdock", label: "MAZDOCK", tag: "DEF" },
@@ -114,7 +133,8 @@ const DESK_TIMEFRAMES: ChartTimeframe[] = ["1m", "5m", "15m", "30m", "1h", "1d"]
 
 export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
   const [selectedId, setSelectedId] = useState<string>("in_mcx_gold");
-  const [segment, setSegment] = useState<DeskSegment>("FLAGSHIP");
+  const [segment, setSegment] = useState<DeskSegment>("ALL");
+  const [segmentCatalog, setSegmentCatalog] = useState<InstrumentSummary[]>([]);
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
   const [data, setData] = useState<InstrumentProAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -178,6 +198,20 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
     }, 6000);
     return () => clearInterval(timer);
   }, [loadAnalytics]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchInstrumentCatalog(segment, marketScope === "US" ? "US" : "IN", 250)
+      .then((list) => {
+        if (!cancelled) setSegmentCatalog(list);
+      })
+      .catch(() => {
+        if (!cancelled) setSegmentCatalog([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [segment, marketScope]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -279,25 +313,43 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
               </div>
             </div>
 
-            {/* Whole India Market Segment Tabs + Quick Switchers */}
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-1">
-                {DESK_SEGMENT_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setSegment(tab.id)}
-                    className={cn(
-                      "px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors",
-                      segment === tab.id
-                        ? "bg-accent/20 text-accent font-bold border border-accent/40"
-                        : "text-muted-foreground hover:text-foreground bg-muted/40"
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+            {/* Whole India & Global Market Segment Dropdowns + Quick Switchers */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <MoneyWellSelect
+                  value={segment}
+                  onChange={(val) => {
+                    const nextSeg = val as DeskSegment;
+                    setSegment(nextSeg);
+                    const picks = DESK_PICKS_BY_SEGMENT[nextSeg];
+                    if (picks && picks.length > 0 && nextSeg !== "ALL") {
+                      setSelectedId(picks[0].id);
+                    }
+                  }}
+                  ariaLabel="Select market segment"
+                  className="font-mono text-xs"
+                  options={DESK_SEGMENT_OPTIONS}
+                />
+
+                {segmentCatalog.length > 0 && (
+                  <MoneyWellSelect
+                    value={segmentCatalog.some((i) => i.instrument_id === selectedId) ? selectedId : ""}
+                    onChange={(val) => {
+                      if (val) setSelectedId(val);
+                    }}
+                    ariaLabel="Select instrument in segment"
+                    className="font-mono text-xs max-w-[260px]"
+                    options={[
+                      { value: "", label: `Pick from ${segmentCatalog.length} symbols...` },
+                      ...segmentCatalog.map((item) => ({
+                        value: item.instrument_id,
+                        label: `${item.canonical_code} — ${item.company_name.slice(0, 26)}`,
+                      })),
+                    ]}
+                  />
+                )}
               </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
                 {DESK_PICKS_BY_SEGMENT[segment].map((item) => {
                   const active = selectedId === item.id;

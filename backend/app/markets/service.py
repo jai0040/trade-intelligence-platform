@@ -413,6 +413,39 @@ def search_instruments(
     return matches[:50]
 
 
+def list_instruments_by_segment(
+    segment: str,
+    *,
+    market_filter: str = "IN",
+    limit: int = 250,
+    providers: dict[MarketCode, MarketDataProvider],
+) -> list[Instrument]:
+    """List structured market instruments for segment dropdowns (Nifty 50, Nifty 100, Future Stocks, MCX, Global Spot)."""
+    markets = (
+        [MarketCode.IN, MarketCode.US]
+        if market_filter.upper() == "ALL"
+        else [MarketCode(market_filter.upper())]
+    )
+    out: list[Instrument] = []
+    seen_ids: set[str] = set()
+    for mkt in markets:
+        prov = providers.get(mkt)
+        if prov is None:
+            continue
+        seg_fn = getattr(prov, "list_catalog_segment", None)
+        if callable(seg_fn) and mkt == MarketCode.IN:
+            for inst in seg_fn(segment, limit=limit):
+                if inst.instrument_id not in seen_ids:
+                    out.append(inst)
+                    seen_ids.add(inst.instrument_id)
+            continue
+        for inst in prov.get_universe(mkt):
+            if inst.instrument_id not in seen_ids:
+                out.append(inst)
+                seen_ids.add(inst.instrument_id)
+    return out[:limit]
+
+
 def _resolve_target_instrument(
     instrument_id: str,
     providers: dict[MarketCode, MarketDataProvider],
@@ -481,18 +514,20 @@ def resolve_or_provision_sql_instrument(
     ex_row = db.execute(
         select(DbExchange).where(DbExchange.code == domain_inst.exchange_code.value)
     ).scalar_one_or_none()
-    if mkt_row is not None and ex_row is None and domain_inst.exchange_code.value in {"MCX", "NFO"}:
+    if mkt_row is not None and ex_row is None and domain_inst.exchange_code.value in {"MCX", "NFO", "GLOBAL"}:
         from datetime import time as dt_time
 
-        is_mcx = domain_inst.exchange_code.value == "MCX"
+        ex_val = domain_inst.exchange_code.value
+        is_mcx = ex_val == "MCX"
+        is_global = ex_val == "GLOBAL"
         ex_row = DbExchange(
             market_id=mkt_row.id,
-            code=domain_inst.exchange_code.value,
-            mic_code="XMCX" if is_mcx else "XNSE",
-            name="Multi Commodity Exchange" if is_mcx else "NSE Futures & Options",
-            regular_open_local=dt_time(9, 0) if is_mcx else dt_time(9, 15),
-            regular_close_local=dt_time(23, 30) if is_mcx else dt_time(15, 30),
-            session_5m_bars=174 if is_mcx else 75,
+            code=ex_val,
+            mic_code="XGLB" if is_global else ("XMCX" if is_mcx else "XNSE"),
+            name="Global Commodities & FX" if is_global else ("Multi Commodity Exchange" if is_mcx else "NSE Futures & Options"),
+            regular_open_local=dt_time(0, 0) if is_global else (dt_time(9, 0) if is_mcx else dt_time(9, 15)),
+            regular_close_local=dt_time(23, 55) if is_global else (dt_time(23, 30) if is_mcx else dt_time(15, 30)),
+            session_5m_bars=288 if is_global else (174 if is_mcx else 75),
         )
         db.add(ex_row)
         db.flush()
@@ -642,6 +677,12 @@ def fetch_instrument_quote(
     }
 
 
+def _is_target_market_open(adapter: Any, exchange_code: ExchangeCode, now: datetime) -> bool:
+    if exchange_code == ExchangeCode.GLOBAL:
+        return now.weekday() < 5
+    return bool(adapter.get_live_session_phase(exchange_code, now)[0])
+
+
 def _apply_live_quote_overlay(
     *,
     chart_bars: list[dict[str, Any]],
@@ -658,9 +699,7 @@ def _apply_live_quote_overlay(
     if q is not None and q.last_price > Decimal("0"):
         adapter = get_market_adapter(target.market_code)
         tz = adapter.local_timezone()
-        is_market_open, _phase, _session, _next_open = adapter.get_live_session_phase(
-            target.exchange_code, now
-        )
+        is_market_open = _is_target_market_open(adapter, target.exchange_code, now)
         if timeframe == "1d":
             today_local = now.astimezone(tz).date()
             quote_today = q.quote_timestamp_utc.astimezone(tz).date() == today_local
@@ -850,7 +889,7 @@ def fetch_instrument_bars(
 
     adapter = get_market_adapter(target.market_code)
     live_now = datetime.now(timezone.utc)
-    is_open = bool(adapter.get_live_session_phase(target.exchange_code, live_now)[0])
+    is_open = _is_target_market_open(adapter, target.exchange_code, live_now)
     ttl = 120.0 if timeframe == "1d" else (5.0 if (is_open and timeframe == "1m") else (15.0 if is_open else 60.0))
     cache_key = ("bars", provider.provider_code, id(provider), target.instrument_id, timeframe, limit)
     cached_payload = _single_flight_cached(
@@ -1619,7 +1658,7 @@ def inspect_instrument_order_block(
             message=f"Live quote unavailable for '{instrument_id}'.",
         )
     adapter = get_market_adapter(target.market_code)
-    is_open = bool(adapter.get_live_session_phase(target.exchange_code, now)[0])
+    is_open = _is_target_market_open(adapter, target.exchange_code, now)
     ordered = sorted(bars, key=lambda b: b.bar_start_utc)
     row = evaluate_instrument_order_flow(
         inst=target,

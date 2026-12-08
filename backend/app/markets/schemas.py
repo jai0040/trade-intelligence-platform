@@ -53,7 +53,7 @@ class IndexSnapshotResponse(BaseModel):
 class InstrumentSummaryResponse(BaseModel):
     instrument_id: str
     market_code: Literal["IN", "US"]
-    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "NASDAQ", "NYSE"]
+    exchange_code: Literal["NSE", "BSE", "NFO", "MCX", "GLOBAL", "NASDAQ", "NYSE"]
     symbol: str
     canonical_code: str
     company_name: str

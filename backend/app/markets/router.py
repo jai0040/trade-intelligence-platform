@@ -27,6 +27,7 @@ from app.markets.service import (
     fetch_market_indices,
     fetch_market_order_blocks,
     inspect_instrument_order_block,
+    list_instruments_by_segment,
     run_instrument_backtest,
     search_instruments,
 )
@@ -103,6 +104,41 @@ def search_instruments_endpoint(
             sector=inst.sector,
         )
         for inst in matches
+    ]
+
+
+@router.get("/instruments/catalog", response_model=list[InstrumentSummaryResponse])
+def list_instruments_catalog_endpoint(
+    request: Request,
+    segment: Literal[
+        "ALL", "NIFTY50", "NIFTY100", "FUTURE_STOCKS", "INDEX_FUTURES", "MCX", "GLOBAL_SPOT"
+    ] = Query(default="ALL"),
+    market: Literal["ALL", "IN", "US"] = Query(default="IN"),
+    limit: int = Query(default=250, ge=1, le=500),
+    _auth: AuthContext = Depends(get_current_auth),
+) -> list[InstrumentSummaryResponse]:
+    """List instruments by market segment (Nifty 50, Nifty 100, NFO Future Stocks, Index Futures, MCX, Global Spot)."""
+    items = list_instruments_by_segment(
+        segment,
+        market_filter=market,
+        limit=limit,
+        providers=_get_providers(request),
+    )
+    return [
+        InstrumentSummaryResponse(
+            instrument_id=inst.instrument_id,
+            market_code=inst.market_code.value,
+            exchange_code=inst.exchange_code.value,
+            symbol=inst.symbol,
+            canonical_code=inst.canonical_code,
+            company_name=inst.company_name,
+            asset_type=inst.asset_type,
+            currency=inst.currency,
+            tick_size=inst.tick_size,
+            lot_size=inst.lot_size,
+            sector=inst.sector,
+        )
+        for inst in items
     ]
 
 

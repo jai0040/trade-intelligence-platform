@@ -18,6 +18,7 @@ class ExchangeCode(str, Enum):
     BSE = "BSE"
     NFO = "NFO"
     MCX = "MCX"
+    GLOBAL = "GLOBAL"
     NASDAQ = "NASDAQ"
     NYSE = "NYSE"
 
@@ -28,6 +29,7 @@ class AssetType(str, Enum):
     INDEX = "INDEX"
     FUTURES = "FUTURES"
     COMMODITY = "COMMODITY"
+    FOREX = "FOREX"
 
 
 class SessionPhase(str, Enum):

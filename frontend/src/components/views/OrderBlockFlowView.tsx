@@ -6,9 +6,11 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Layers,
+  LayoutGrid,
   RefreshCw,
   Search,
   ShieldCheck,
+  Table2,
   TrendingDown,
   TrendingUp,
   X,
@@ -214,12 +216,29 @@ function DetailedOrderBlockSvg({ item }: { item: OrderBlockItem }) {
   );
 }
 
+const NIFTY50_SET = new Set([
+  "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
+  "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL", "BHARTIARTL",
+  "CIPLA", "COALINDIA", "DRREDDY", "EICHERMOT", "ETERNAL",
+  "GRASIM", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HEROMOTOCO",
+  "HINDALCO", "HINDUNILVR", "ICICIBANK", "INDUSINDBK", "INFY",
+  "ITC", "JIOFIN", "JSWSTEEL", "KOTAKBANK", "LT",
+  "M&M", "MARUTI", "NESTLEIND", "NTPC", "ONGC",
+  "POWERGRID", "RELIANCE", "SBILIFE", "SBIN", "SHRIRAMFIN",
+  "SUNPHARMA", "TATACONSUM", "TATASTEEL", "TCS", "TECHM",
+  "TITAN", "TMPV", "TRENT", "ULTRACEMCO", "WIPRO",
+]);
+
 export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockFlowViewProps) {
   const effectiveMarket: "IN" | "US" = marketScope === "US" ? "US" : "IN";
   const [timeframe, setTimeframe] = useState<"5m" | "15m" | "1d">("5m");
   const [search, setSearch] = useState("");
+  const [segmentFilter, setSegmentFilter] = useState<"ALL" | "NIFTY50" | "BROAD" | "PINNED">("ALL");
   const [selectedSector, setSelectedSector] = useState<string>("ALL");
   const [biasFilter, setBiasFilter] = useState<"ALL" | "BULL" | "BEAR">("ALL");
+  const [layoutMode, setLayoutMode] = useState<"table" | "cards">("table");
+  const [sortBy, setSortBy] = useState<"conviction" | "buy_pct" | "sell_pct" | "change_pct" | "symbol">("conviction");
+  const [page, setPage] = useState(1);
   const cacheKey = `order-blocks:${effectiveMarket}:${timeframe}`;
   const [data, setData] = useState<OrderBlockBoardResponse | null>(() =>
     getSwrCached<OrderBlockBoardResponse>(cacheKey)
@@ -366,19 +385,46 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
     const seenIds = new Set(pinnedItems.map((p) => p.instrument_id));
     const merged = [...pinnedItems, ...baseItems.filter((i) => !seenIds.has(i.instrument_id))];
     const q = search.trim().toUpperCase();
-    return merged.filter((item) => {
+    const list = merged.filter((item) => {
+      if (segmentFilter === "NIFTY50" && !NIFTY50_SET.has(item.symbol.toUpperCase())) return false;
+      if (segmentFilter === "BROAD" && NIFTY50_SET.has(item.symbol.toUpperCase())) return false;
+      if (segmentFilter === "PINNED" && !seenIds.has(item.instrument_id)) return false;
       if (selectedSector !== "ALL" && item.sector !== selectedSector) return false;
       if (q && !item.symbol.toUpperCase().includes(q) && !item.company_name.toUpperCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [data, pinnedItems, search, selectedSector]);
+    return [...list].sort((a, b) => {
+      if (sortBy === "buy_pct") return b.buy_pct - a.buy_pct;
+      if (sortBy === "sell_pct") return b.sell_pct - a.sell_pct;
+      if (sortBy === "change_pct") return Number(b.change_pct) - Number(a.change_pct);
+      if (sortBy === "symbol") return a.symbol.localeCompare(b.symbol);
+      return b.conviction_score - a.conviction_score;
+    });
+  }, [data, pinnedItems, search, segmentFilter, selectedSector, sortBy]);
+
+  const sideScopedItems = useMemo(() => {
+    if (biasFilter === "BULL") return filteredItems.filter((i) => i.bias === "BULL");
+    if (biasFilter === "BEAR") return filteredItems.filter((i) => i.bias === "BEAR");
+    return filteredItems;
+  }, [filteredItems, biasFilter]);
 
   const bullItems = useMemo(() => filteredItems.filter((i) => i.bias === "BULL"), [filteredItems]);
   const bearItems = useMemo(() => filteredItems.filter((i) => i.bias === "BEAR"), [filteredItems]);
-  const topBull = useMemo(() => bullItems.slice(0, 4), [bullItems]);
-  const topBear = useMemo(() => bearItems.slice(0, 4), [bearItems]);
+  const topBull = useMemo(() => bullItems.slice(0, 2), [bullItems]);
+  const topBear = useMemo(() => bearItems.slice(0, 2), [bearItems]);
+  const pageSize = layoutMode === "table" ? 15 : 12;
+  const totalPages = Math.max(1, Math.ceil(sideScopedItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(
+    () => sideScopedItems.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [sideScopedItems, safePage, pageSize]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, segmentFilter, selectedSector, biasFilter, layoutMode, sortBy]);
 
   const activeHoverItem = useMemo(
     () => filteredItems.find((i) => i.instrument_id === hoveredId) ?? null,
@@ -457,6 +503,20 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
             </div>
 
             <MoneyWellSelect
+              value={segmentFilter}
+              onChange={(val) => setSegmentFilter(val as "ALL" | "NIFTY50" | "BROAD" | "PINNED")}
+              ariaLabel="Filter by index segment"
+              options={[
+                { value: "ALL", label: "Universe: All Shares (88+)" },
+                { value: "NIFTY50", label: "Nifty 50 Constituents" },
+                { value: "BROAD", label: "Nifty Next 50 & Midcap" },
+                ...(pinnedItems.length > 0
+                  ? [{ value: "PINNED", label: `Inspected Custom (${pinnedItems.length})` }]
+                  : []),
+              ]}
+            />
+
+            <MoneyWellSelect
               value={selectedSector}
               onChange={setSelectedSector}
               ariaLabel="Filter by sector"
@@ -468,6 +528,52 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                 })),
               ]}
             />
+
+            <MoneyWellSelect
+              value={sortBy}
+              onChange={(val) =>
+                setSortBy(val as "conviction" | "buy_pct" | "sell_pct" | "change_pct" | "symbol")
+              }
+              ariaLabel="Sort order flow shares"
+              options={[
+                { value: "conviction", label: "Sort: Conviction Score" },
+                { value: "buy_pct", label: "Sort: Highest Buy %" },
+                { value: "sell_pct", label: "Sort: Highest Sell %" },
+                { value: "change_pct", label: "Sort: % Change" },
+                { value: "symbol", label: "Sort: Symbol A-Z" },
+              ]}
+            />
+
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+              <button
+                type="button"
+                onClick={() => setLayoutMode("table")}
+                title="Compact Terminal Table View"
+                className={cn(
+                  "px-2 py-1 rounded inline-flex items-center gap-1 font-semibold transition-colors",
+                  layoutMode === "table"
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode("cards")}
+                title="Compact 3-Col Card Grid"
+                className={cn(
+                  "px-2 py-1 rounded inline-flex items-center gap-1 font-semibold transition-colors",
+                  layoutMode === "cards"
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Cards</span>
+              </button>
+            </div>
 
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
               {(["ALL", "BULL", "BEAR"] as const).map((side) => (
@@ -710,291 +816,341 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
             </section>
           </div>
 
-          {/* ALIGNED BULLISH & BEARISH BANDS (9 cols): Buy Spotlight in Buy Band, Sell Spotlight in Sell Band */}
+          {/* RIGHT WORKSPACE (9 cols): Compact High-Conviction Strip + Screener Table / Compact Card Matrix */}
           <div className="xl:col-span-9 space-y-4">
-            {/* BAND 1: BULLISH / BUY SIDE */}
-            {(biasFilter === "ALL" || biasFilter === "BULL") && (
-              <div ref={bullBandRef} className="rounded-xl border border-emerald-500/35 bg-card p-3.5 space-y-3 scroll-mt-20">
+            {/* TOP HIGH-CONVICTION SPOTLIGHT STRIP */}
+            {(topBull.length > 0 || topBear.length > 0) && (
+              <div ref={bullBandRef} className="rounded-xl border border-border bg-card p-3.5 space-y-2.5 scroll-mt-20">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                    <TrendingUp className="h-4 w-4" />
-                    Bullish Flow • Buy Setups ({bullItems.length})
-                  </h2>
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-wide text-accent">
+                    Top High-Conviction Flow Leaders (Click any card for OB Chart &amp; Depth)
+                  </span>
                   <span className="text-[10px] font-mono text-muted-foreground">
-                    Left: Buyer/Seller Pressure Grid • Right: Top High-Conviction BUY Setups
+                    Showing top {biasFilter === "ALL" ? "BUY & SELL" : biasFilter} leaders
                   </span>
                 </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-                  {/* Bullish Stock Flow Cards */}
-                  <div className="lg:col-span-6">
-                    {bullItems.length === 0 ? (
-                      <p className="text-xs text-muted-foreground py-6 text-center">No bullish stocks match filter.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {bullItems.map((item) => (
-                          <div
-                            key={item.instrument_id}
-                            onMouseEnter={() => setHoveredId(item.instrument_id)}
-                            onMouseLeave={() => setHoveredId(null)}
-                            onClick={() => setSelectedItem(item)}
-                            className={cn(
-                              "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
-                              hoveredId === item.instrument_id
-                                ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
-                                : "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/60"
-                            )}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <div className="text-xs font-bold flex items-center gap-1.5">
-                                  <span>{item.symbol}</span>
-                                  <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-                                    #{item.rank}
-                                  </span>
-                                </div>
-                                <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
-                                  {item.buildup_type}
-                                </div>
-                              </div>
-                              <div className="text-right tabular-nums">
-                                <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                                <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                                  +{item.change_pct}%
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="space-y-1">
-                              <div className="flex justify-between text-[10px] tabular-nums">
-                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                                  B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
-                                </span>
-                                <span className="text-red-600 dark:text-red-400">
-                                  S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
-                                </span>
-                              </div>
-                              <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
-                                <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                              <span>VWAP ₹{item.vwap}</span>
-                              <span>OB: {item.ob_status}</span>
-                              <span>Conv {item.conviction_score}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Top High-Conviction BUY Setups */}
-                  <div className="lg:col-span-6 space-y-2.5">
-                    <div className="text-[11px] font-mono font-bold uppercase text-emerald-700 dark:text-emerald-400">
-                      Top High-Conviction BUY ({topBull.length})
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {topBull.map((item) => (
-                        <div
-                          key={`spot-bull-${item.instrument_id}`}
-                          onMouseEnter={() => setHoveredId(item.instrument_id)}
-                          onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => setSelectedItem(item)}
-                          className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/50 backdrop-blur-sm"
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-0.5 bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 shrink-0">
-                                <ArrowUpRight className="h-3 w-3" />
-                                BUY
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold truncate">{item.symbol}</div>
-                                <div className="text-[10px] text-muted-foreground font-sans truncate">{item.buildup_type}</div>
-                              </div>
-                            </div>
-                            <div className="text-right tabular-nums shrink-0">
-                              <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                              <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                +{item.change_pct}%
-                              </div>
-                            </div>
-                          </div>
-
-                          <MiniOrderBlockSparkline
-                            points={item.sparkline}
-                            isBull={true}
-                            obLow={Number(item.ob_zone_low)}
-                            obHigh={Number(item.ob_zone_high)}
-                            r1={Number(item.r1)}
-                            s1={Number(item.s1)}
-                          />
-
-                          <div className="grid grid-cols-2 gap-1 text-[10px] tabular-nums">
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
-                              <span className="text-muted-foreground">SL</span>
-                              <span className="font-bold text-red-600 dark:text-red-400">₹{item.s1}</span>
-                            </div>
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
-                              <span className="text-muted-foreground">TGT</span>
-                              <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.r1}</span>
-                            </div>
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1 col-span-2">
-                              <span className="text-muted-foreground">OB • <strong className="text-accent">{item.rr_ratio}R</strong></span>
-                              <span className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</span>
-                            </div>
-                          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {(biasFilter === "BEAR" ? [] : topBull).map((item) => (
+                    <div
+                      key={`spot-bull-${item.instrument_id}`}
+                      onMouseEnter={() => setHoveredId(item.instrument_id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => setSelectedItem(item)}
+                      className="rounded-xl border border-emerald-500/35 hover:border-emerald-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-emerald-500/5"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-400 shrink-0">
+                            BUY
+                          </span>
+                          <div className="text-xs font-bold truncate">{item.symbol}</div>
                         </div>
-                      ))}
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}</div>
+                          <div className="text-[10px] font-semibold text-emerald-400">+{item.change_pct}%</div>
+                        </div>
+                      </div>
+                      <MiniOrderBlockSparkline
+                        points={item.sparkline}
+                        isBull={true}
+                        obLow={Number(item.ob_zone_low)}
+                        obHigh={Number(item.ob_zone_high)}
+                        r1={Number(item.r1)}
+                        s1={Number(item.s1)}
+                      />
+                      <div className="flex items-center justify-between text-[10px] tabular-nums">
+                        <span className="text-red-400">SL {item.s1}</span>
+                        <span className="text-accent font-bold">{item.rr_ratio}R</span>
+                        <span className="text-emerald-400">TGT {item.r1}</span>
+                      </div>
                     </div>
-                  </div>
+                  ))}
+                  {(biasFilter === "BULL" ? [] : topBear).map((item) => (
+                    <div
+                      key={`spot-bear-${item.instrument_id}`}
+                      onMouseEnter={() => setHoveredId(item.instrument_id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => setSelectedItem(item)}
+                      className="rounded-xl border border-red-500/35 hover:border-red-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-red-500/5"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-500/20 text-red-400 shrink-0">
+                            SELL
+                          </span>
+                          <div className="text-xs font-bold truncate">{item.symbol}</div>
+                        </div>
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}</div>
+                          <div className="text-[10px] font-semibold text-red-400">{item.change_pct}%</div>
+                        </div>
+                      </div>
+                      <MiniOrderBlockSparkline
+                        points={item.sparkline}
+                        isBull={false}
+                        obLow={Number(item.ob_zone_low)}
+                        obHigh={Number(item.ob_zone_high)}
+                        r1={Number(item.r1)}
+                        s1={Number(item.s1)}
+                      />
+                      <div className="flex items-center justify-between text-[10px] tabular-nums">
+                        <span className="text-emerald-400">TGT {item.s1}</span>
+                        <span className="text-accent font-bold">{item.rr_ratio}R</span>
+                        <span className="text-red-400">SL {item.r1}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* BAND 2: BEARISH / SELL SIDE */}
-            {(biasFilter === "ALL" || biasFilter === "BEAR") && (
-              <div ref={bearBandRef} className="rounded-xl border border-red-500/35 bg-card p-3.5 space-y-3 scroll-mt-20">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-red-600 dark:text-red-400 flex items-center gap-1.5">
-                    <TrendingDown className="h-4 w-4" />
-                    Bearish Flow • Sell Setups ({bearItems.length})
-                  </h2>
-                  <span className="text-[10px] font-mono text-muted-foreground">
-                    Left: Buyer/Seller Pressure Grid • Right: Top High-Conviction SELL Setups
-                  </span>
+            {/* COMPACT ALL-SHARES ORDER FLOW TERMINAL (TABLE OR PAGINATED 3-COL GRID) */}
+            <div ref={bearBandRef} className="rounded-xl border border-border bg-card overflow-hidden">
+              <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/20">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setBiasFilter("ALL")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-colors",
+                      biasFilter === "ALL" ? "bg-accent text-accent-foreground" : "bg-muted/50 text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    All Stocks ({filteredItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBiasFilter("BULL")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-mono font-semibold inline-flex items-center gap-1 transition-colors",
+                      biasFilter === "BULL" ? "bg-emerald-600 text-white" : "bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                    )}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    Bullish Buyers ({bullItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBiasFilter("BEAR")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-mono font-semibold inline-flex items-center gap-1 transition-colors",
+                      biasFilter === "BEAR" ? "bg-red-600 text-white" : "bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                    )}
+                  >
+                    <TrendingDown className="h-3.5 w-3.5" />
+                    Bearish Sellers ({bearItems.length})
+                  </button>
                 </div>
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  Page {safePage} / {totalPages} • Showing {pagedItems.length} of {sideScopedItems.length}
+                </span>
+              </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-                  {/* Bearish Stock Flow Cards */}
-                  <div className="lg:col-span-6">
-                    {bearItems.length === 0 ? (
-                      <p className="text-xs text-muted-foreground py-6 text-center">No bearish stocks match filter.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {bearItems.map((item) => (
-                          <div
+              {sideScopedItems.length === 0 ? (
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  No stocks match current filters. Type any symbol in search above to inspect live Order Flow &amp; Zones.
+                </div>
+              ) : layoutMode === "table" ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/40 text-muted-foreground font-mono text-[10px] uppercase">
+                      <tr>
+                        <th className="px-3 py-2.5">#</th>
+                        <th className="px-3 py-2.5">Symbol / Sector</th>
+                        <th className="px-3 py-2.5 text-right">LTP / Chg</th>
+                        <th className="px-3 py-2.5 min-w-[180px]">Buyers vs Sellers Pressure</th>
+                        <th className="px-3 py-2.5">Build-Up</th>
+                        <th className="px-3 py-2.5 text-right">VWAP</th>
+                        <th className="px-3 py-2.5 text-right">OB Zone &amp; Status</th>
+                        <th className="px-3 py-2.5 text-right">S1 / R1</th>
+                        <th className="px-3 py-2.5 text-right">Conv</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border font-mono tabular-nums">
+                      {pagedItems.map((item) => {
+                        const isBull = item.bias === "BULL";
+                        const pos = Number(item.change_pct) >= 0;
+                        return (
+                          <tr
                             key={item.instrument_id}
                             onMouseEnter={() => setHoveredId(item.instrument_id)}
                             onMouseLeave={() => setHoveredId(null)}
                             onClick={() => setSelectedItem(item)}
                             className={cn(
-                              "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
-                              hoveredId === item.instrument_id
-                                ? "border-red-500 bg-red-500/10 shadow-sm"
-                                : "border-red-500/25 bg-red-500/5 hover:border-red-500/60"
+                              "cursor-pointer transition-colors",
+                              hoveredId === item.instrument_id ? "bg-accent/10" : "hover:bg-muted/40"
                             )}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <div className="text-xs font-bold flex items-center gap-1.5">
-                                  <span>{item.symbol}</span>
-                                  <span className="text-[10px] px-1 py-0.5 rounded bg-red-500/15 text-red-600 dark:text-red-400">
-                                    #{item.rank}
-                                  </span>
-                                </div>
-                                <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
-                                  {item.buildup_type}
-                                </div>
+                            <td className="px-3 py-2.5 text-muted-foreground">{item.rank}</td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "h-2 w-2 rounded-full shrink-0",
+                                    isBull ? "bg-emerald-500" : "bg-red-500"
+                                  )}
+                                />
+                                <span className="font-bold text-foreground">{item.symbol}</span>
                               </div>
-                              <div className="text-right tabular-nums">
-                                <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                                <div className="text-[10px] text-red-600 dark:text-red-400 font-semibold">
-                                  {item.change_pct}%
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="space-y-1">
-                              <div className="flex justify-between text-[10px] tabular-nums">
-                                <span className="text-emerald-700 dark:text-emerald-400">
-                                  B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
-                                </span>
-                                <span className="text-red-600 dark:text-red-400 font-semibold">
-                                  S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
-                                </span>
-                              </div>
-                              <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
-                                <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                              <span>VWAP ₹{item.vwap}</span>
-                              <span>OB: {item.ob_status}</span>
-                              <span>Conv {item.conviction_score}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Top High-Conviction SELL Setups */}
-                  <div className="lg:col-span-6 space-y-2.5">
-                    <div className="text-[11px] font-mono font-bold uppercase text-red-600 dark:text-red-400">
-                      Top High-Conviction SELL ({topBear.length})
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {topBear.map((item) => (
-                        <div
-                          key={`spot-bear-${item.instrument_id}`}
-                          onMouseEnter={() => setHoveredId(item.instrument_id)}
-                          onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => setSelectedItem(item)}
-                          className="rounded-xl border border-red-500/35 hover:border-red-500 p-2.5 cursor-pointer transition-all space-y-2 font-mono bg-card/50 backdrop-blur-sm"
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-0.5 bg-red-500/20 text-red-600 dark:text-red-400 shrink-0">
-                                <ArrowDownRight className="h-3 w-3" />
-                                SELL
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold truncate">{item.symbol}</div>
-                                <div className="text-[10px] text-muted-foreground font-sans truncate">{item.buildup_type}</div>
-                              </div>
-                            </div>
-                            <div className="text-right tabular-nums shrink-0">
-                              <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, "INR")}</div>
-                              <div className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                              <div className="text-[10px] font-sans text-muted-foreground">{item.sector}</div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              <div className="font-bold">{formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}</div>
+                              <div className={cn("text-[10px]", pos ? "text-emerald-400" : "text-red-400")}>
+                                {pos ? "+" : ""}
                                 {item.change_pct}%
                               </div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex justify-between text-[10px] mb-1">
+                                <span className="text-emerald-400 font-semibold">
+                                  {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})
+                                </span>
+                                <span className="text-red-400 font-semibold">
+                                  {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-red-500/35 flex">
+                                <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span
+                                className={cn(
+                                  "px-1.5 py-0.5 rounded text-[10px] font-semibold",
+                                  isBull ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"
+                                )}
+                              >
+                                {item.buildup_type}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-sky-400">
+                              {formatCurrencyPrice(item.vwap, item.currency === "USD" ? "USD" : "INR")}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              <div className="text-[11px]">{item.ob_zone_low}–{item.ob_zone_high}</div>
+                              <div className="text-[10px] text-accent">{item.ob_status}</div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[11px]">
+                              <span className="text-red-400">{item.s1}</span> / <span className="text-emerald-400">{item.r1}</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-accent">
+                              {item.conviction_score}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {pagedItems.map((item) => {
+                    const isBull = item.bias === "BULL";
+                    return (
+                      <div
+                        key={item.instrument_id}
+                        onMouseEnter={() => setHoveredId(item.instrument_id)}
+                        onMouseLeave={() => setHoveredId(null)}
+                        onClick={() => setSelectedItem(item)}
+                        className={cn(
+                          "rounded-lg border p-2.5 cursor-pointer transition-all space-y-2 font-mono",
+                          hoveredId === item.instrument_id
+                            ? isBull
+                              ? "border-emerald-500 bg-emerald-500/15"
+                              : "border-red-500 bg-red-500/15"
+                            : isBull
+                              ? "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/60"
+                              : "border-red-500/25 bg-red-500/5 hover:border-red-500/60"
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold flex items-center gap-1.5">
+                              <span>{item.symbol}</span>
+                              <span
+                                className={cn(
+                                  "text-[10px] px-1 py-0.5 rounded",
+                                  isBull ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"
+                                )}
+                              >
+                                #{item.rank}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-sans text-muted-foreground truncate max-w-[140px]">
+                              {item.buildup_type}
                             </div>
                           </div>
-
-                          <MiniOrderBlockSparkline
-                            points={item.sparkline}
-                            isBull={false}
-                            obLow={Number(item.ob_zone_low)}
-                            obHigh={Number(item.ob_zone_high)}
-                            r1={Number(item.r1)}
-                            s1={Number(item.s1)}
-                          />
-
-                          <div className="grid grid-cols-2 gap-1 text-[10px] tabular-nums">
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
-                              <span className="text-muted-foreground">TGT</span>
-                              <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{item.s1}</span>
-                            </div>
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1">
-                              <span className="text-muted-foreground">SL</span>
-                              <span className="font-bold text-red-600 dark:text-red-400">₹{item.r1}</span>
-                            </div>
-                            <div className="rounded bg-muted/50 px-1.5 py-1 flex items-center justify-between gap-1 col-span-2">
-                              <span className="text-muted-foreground">OB • <strong className="text-accent">{item.rr_ratio}R</strong></span>
-                              <span className="font-bold">₹{item.ob_zone_low}–{item.ob_zone_high}</span>
+                          <div className="text-right tabular-nums">
+                            <div className="text-xs font-bold">{formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}</div>
+                            <div className={cn("text-[10px] font-semibold", Number(item.change_pct) >= 0 ? "text-emerald-400" : "text-red-400")}>
+                              {Number(item.change_pct) >= 0 ? "+" : ""}
+                              {item.change_pct}%
                             </div>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] tabular-nums">
+                            <span className="text-emerald-400 font-semibold">B: {item.buy_pct}% ({formatQtyCompact(item.total_buy_qty)})</span>
+                            <span className="text-red-400 font-semibold">S: {item.sell_pct}% ({formatQtyCompact(item.total_sell_qty)})</span>
+                          </div>
+                          <div className="h-1.5 rounded-full overflow-hidden bg-red-500/30 flex">
+                            <div className="h-full bg-emerald-500" style={{ width: `${item.buy_pct}%` }} />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                          <span>VWAP {item.vwap}</span>
+                          <span>OB: {item.ob_status}</span>
+                          <span>Conv {item.conviction_score}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Pagination Controls */}
+              {totalPages > 1 && (
+                <div className="px-4 py-2.5 border-t border-border flex items-center justify-between text-xs font-mono">
+                  <span className="text-muted-foreground">
+                    {sideScopedItems.length} stocks across {(data?.sectors ?? []).length} sectors
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-muted"
+                    >
+                      Prev
+                    </button>
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((pNum) => (
+                      <button
+                        key={pNum}
+                        type="button"
+                        onClick={() => setPage(pNum)}
+                        className={cn(
+                          "px-2.5 py-1 rounded border",
+                          pNum === safePage
+                            ? "border-accent bg-accent/15 text-accent font-bold"
+                            : "border-border hover:bg-muted text-muted-foreground"
+                        )}
+                      >
+                        {pNum}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-muted"
+                    >
+                      Next
+                    </button>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}

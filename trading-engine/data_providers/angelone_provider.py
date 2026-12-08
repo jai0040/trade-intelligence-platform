@@ -146,6 +146,45 @@ ANGELONE_INDEX_TOKENS: dict[str, dict[str, Any]] = {
     "SENSEX": {"exchange": ExchangeCode.BSE, "token": "99919000", "symbol": "SENSEX", "name": "BSE SENSEX Index", "tick": Decimal("0.05")},
 }
 
+# Global Commodities & FX Spot benchmarks (real-time Yahoo Finance COMEX/FX feeds)
+GLOBAL_SPOT_INSTRUMENTS: dict[str, dict[str, Any]] = {
+    "XAUUSD": {"yahoo": "GC=F", "name": "Gold Spot / COMEX USD (XAU/USD)", "asset_type": AssetType.COMMODITY.value, "tick": Decimal("0.10"), "sector": "Global Commodities", "aliases": ("XAU", "GOLD SPOT", "XAUUSD")},
+    "XAGUSD": {"yahoo": "SI=F", "name": "Silver Spot / COMEX USD (XAG/USD)", "asset_type": AssetType.COMMODITY.value, "tick": Decimal("0.01"), "sector": "Global Commodities", "aliases": ("XAG", "SILVER SPOT", "XAGUSD")},
+    "USOIL": {"yahoo": "CL=F", "name": "WTI Crude Oil USD (USOIL)", "asset_type": AssetType.COMMODITY.value, "tick": Decimal("0.01"), "sector": "Global Commodities", "aliases": ("WTI", "BRENT", "USOIL")},
+    "NATGASUSD": {"yahoo": "NG=F", "name": "Natural Gas Henry Hub USD", "asset_type": AssetType.COMMODITY.value, "tick": Decimal("0.001"), "sector": "Global Commodities", "aliases": ("NG=F", "NATGASUSD")},
+    "USDINR": {"yahoo": "INR=X", "name": "USD / INR Spot FX", "asset_type": AssetType.FOREX.value, "tick": Decimal("0.0025"), "sector": "Global FX", "aliases": ("USDINR", "USD/INR")},
+    "EURUSD": {"yahoo": "EURUSD=X", "name": "EUR / USD Spot FX", "asset_type": AssetType.FOREX.value, "tick": Decimal("0.0001"), "sector": "Global FX", "aliases": ("EURUSD", "EUR/USD")},
+}
+
+NIFTY_50_SYMBOLS: tuple[str, ...] = (
+    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
+    "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL", "BHARTIARTL",
+    "CIPLA", "COALINDIA", "DRREDDY", "EICHERMOT", "ETERNAL",
+    "GRASIM", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HEROMOTOCO",
+    "HINDALCO", "HINDUNILVR", "ICICIBANK", "INDUSINDBK", "INFY",
+    "ITC", "JIOFIN", "JSWSTEEL", "KOTAKBANK", "LT",
+    "M&M", "MARUTI", "NESTLEIND", "NTPC", "ONGC",
+    "POWERGRID", "RELIANCE", "SBILIFE", "SBIN", "SHRIRAMFIN",
+    "SUNPHARMA", "TATACONSUM", "TATASTEEL", "TCS", "TECHM",
+    "TITAN", "TMPV", "TRENT", "ULTRACEMCO", "WIPRO",
+)
+
+NIFTY_NEXT_50_EXTRA: tuple[str, ...] = (
+    "ABB", "ADANIGREEN", "ADANIPOWER", "AMBUJACEM", "ANGELONE",
+    "BAJAJHLDNG", "BANKBARODA", "BHEL", "BOSCHLTD", "BPCL",
+    "BRITANNIA", "BSE", "CANBK", "CDSL", "CHOLAFIN",
+    "COLPAL", "COFORGE", "DABUR", "DIVISLAB", "DIXON",
+    "DLF", "DMART", "GAIL", "GODREJCP", "HAL",
+    "HAVELLS", "HINDZINC", "ICICIGI", "ICICIPRULI", "INDHOTEL",
+    "INDIGO", "IOC", "IRCTC", "IRFC", "KPITTECH",
+    "LICI", "LODHA", "LUPIN", "MARICO", "MAZDOCK",
+    "MCX", "MOTHERSON", "NATIONALUM", "NAUKRI", "NHPC",
+    "NYKAA", "OFSS", "PAYTM", "PERSISTENT", "PFC",
+    "PIDILITIND", "PNB", "POLICYBZR", "RECLTD", "RVNL",
+    "SIEMENS", "SUZLON", "TATAPOWER", "TMCV", "TORNTPHARM",
+    "TVSMOTOR", "VEDL", "ZYDUSLIFE",
+)
+
 
 def generate_totp_code(secret: str) -> str:
     """Generate 6-digit TOTP code using RFC 6238 without requiring third-party libraries."""
@@ -651,6 +690,43 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     },
                 )
 
+        # Global Commodities & FX Spot (XAUUSD, XAGUSD, USOIL, USDINR, EURUSD)
+        g_alias = {
+            "XAU": "XAUUSD",
+            "GOLD SPOT": "XAUUSD",
+            "GC=F": "XAUUSD",
+            "XAG": "XAGUSD",
+            "SILVER SPOT": "XAGUSD",
+            "WTI": "USOIL",
+            "BRENT": "USOIL",
+            "USD/INR": "USDINR",
+            "EUR/USD": "EURUSD",
+        }
+        g_key: str | None = None
+        if lowered.startswith("in_global_"):
+            g_key = lowered.removeprefix("in_global_").upper()
+        elif explicit_ex == "GLOBAL":
+            g_key = g_alias.get(sym, sym)
+        elif sym in GLOBAL_SPOT_INSTRUMENTS or sym in g_alias:
+            g_key = g_alias.get(sym, sym)
+
+        if g_key and g_key in GLOBAL_SPOT_INSTRUMENTS:
+            gm = GLOBAL_SPOT_INSTRUMENTS[g_key]
+            return Instrument(
+                instrument_id=f"in_global_{g_key.lower()}",
+                market_code=MarketCode.IN,
+                exchange_code=ExchangeCode.GLOBAL,
+                symbol=g_key,
+                canonical_code=f"GLOBAL:{g_key}",
+                company_name=str(gm["name"]),
+                asset_type=str(gm["asset_type"]),
+                currency="INR" if g_key == "USDINR" else "USD",
+                tick_size=gm["tick"],
+                lot_size=1,
+                sector=str(gm["sector"]),
+                provider_symbols={"yahoo": str(gm["yahoo"])},
+            )
+
         # Tata Motors demerged on NSE into TMPV (Passenger Vehicles) & TMCV (Commercial Vehicles)
         if sym == "TATAMOTORS":
             sym = "TMPV"
@@ -720,6 +796,53 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                     )
                     seen_ids.add(inst_id)
 
+        # 0. Search Global Spot Benchmarks (XAUUSD, XAGUSD, USOIL, USDINR, EURUSD) first
+        for g_sym, gm in GLOBAL_SPOT_INSTRUMENTS.items():
+            alias_hit = any(al in needle or needle in al for al in gm["aliases"])
+            if needle in g_sym or needle in str(gm["name"]).upper() or alias_hit:
+                g_id = f"in_global_{g_sym.lower()}"
+                if g_id not in seen_ids:
+                    matches.insert(
+                        0,
+                        Instrument(
+                            instrument_id=g_id,
+                            market_code=MarketCode.IN,
+                            exchange_code=ExchangeCode.GLOBAL,
+                            symbol=g_sym,
+                            canonical_code=f"GLOBAL:{g_sym}",
+                            company_name=str(gm["name"]),
+                            asset_type=str(gm["asset_type"]),
+                            currency="INR" if g_sym == "USDINR" else "USD",
+                            tick_size=gm["tick"],
+                            lot_size=1,
+                            sector=str(gm["sector"]),
+                            provider_symbols={"yahoo": str(gm["yahoo"])},
+                        ),
+                    )
+                    seen_ids.add(g_id)
+                if g_sym == "XAUUSD" and "GOLD" in self._mcx_fut_by_symbol and "in_mcx_gold" not in seen_ids:
+                    me = self._mcx_fut_by_symbol["GOLD"]
+                    matches.append(
+                        Instrument(
+                            instrument_id="in_mcx_gold",
+                            market_code=MarketCode.IN,
+                            exchange_code=ExchangeCode.MCX,
+                            symbol="GOLD",
+                            canonical_code="MCX:GOLD",
+                            company_name=f"GOLD MCX Futures ({me['tsym']})",
+                            asset_type=AssetType.COMMODITY.value,
+                            currency="INR",
+                            tick_size=Decimal(str(me.get("tick") or "1.00")),
+                            lot_size=int(me.get("lot") or 1),
+                            sector="MCX Commodities",
+                            provider_symbols={"angelone": me["tok"], "angelone_symbol": me["tsym"]},
+                        )
+                    )
+                    seen_ids.add("in_mcx_gold")
+
+        # Reserve slots so equities NEVER starve MCX/NFO Stock Futures from appearing in search
+        eq_cap = max(6, limit // 2) if not needle.endswith("FUT") else 3
+
         # 3. Direct symbol prefix + substring matches across all 2,800+ AngelOne NSE equities
         prefix_hits: list[dict[str, Any]] = []
         sub_hits: list[dict[str, Any]] = []
@@ -734,8 +857,9 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
             elif needle in sym:
                 sub_hits.append(entry)
 
+        eq_added = 0
         for entry in (prefix_hits + sub_hits):
-            if len(matches) >= limit:
+            if eq_added >= eq_cap or len(matches) >= limit:
                 break
             sym = entry["sym"]
             cname = self._yf_name_cache.get(sym) or f"{sym} (NSE Equity)"
@@ -753,8 +877,9 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 )
             )
             seen_ids.add(inst_id)
+            eq_added += 1
 
-        # 4. Also search MCX Commodity Futures & NFO Index Futures
+        # 4. Always search MCX Commodity Futures, NFO Index Futures & all 230+ NFO Stock Futures
         for base_idx, nfo_entry in self._nfo_idx_fut_by_symbol.items():
             if len(matches) >= limit:
                 break
@@ -804,32 +929,224 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 )
                 seen_ids.add(inst_id)
 
-        # Also search all 230+ NFO Stock Futures (e.g., TCSFUT, HALFUT, RELIANCEFUT)
+        nfo_needle = needle.removesuffix("FUT").strip()
+        nfo_matches: list[Instrument] = []
         for fut_sym, fut_entry in self._nfo_fut_by_symbol.items():
-            if len(matches) >= limit:
-                break
             sym_fut = f"{fut_sym}FUT"
             inst_id = f"in_nfo_{fut_sym.lower()}"
-            if inst_id not in seen_ids and (needle in sym_fut or needle in fut_sym or needle in fut_entry["tsym"].upper()):
-                matches.append(
+            if inst_id in seen_ids:
+                continue
+            if (
+                needle in sym_fut
+                or nfo_needle in fut_sym
+                or needle in fut_entry["tsym"].upper()
+                or "FUTURE" in needle
+            ):
+                nfo_obj = Instrument(
+                    instrument_id=inst_id,
+                    market_code=MarketCode.IN,
+                    exchange_code=ExchangeCode.NFO,
+                    symbol=sym_fut,
+                    canonical_code=f"NFO:{sym_fut}",
+                    company_name=f"{fut_sym} Stock Futures ({fut_entry['tsym']})",
+                    asset_type=AssetType.FUTURES.value,
+                    currency="INR",
+                    tick_size=Decimal("0.05"),
+                    lot_size=int(fut_entry.get("lot") or 1),
+                    sector="Stock Futures",
+                    provider_symbols={"angelone": fut_entry["tok"], "angelone_symbol": fut_entry["tsym"]},
+                )
+                if fut_sym == nfo_needle:
+                    nfo_matches.insert(0, nfo_obj)
+                else:
+                    nfo_matches.append(nfo_obj)
+                seen_ids.add(inst_id)
+
+        for nfo_obj in nfo_matches:
+            if len(matches) >= limit:
+                break
+            matches.append(nfo_obj)
+
+        return matches[:limit]
+
+    def list_catalog_segment(self, segment: str = "ALL", limit: int = 250) -> list[Instrument]:
+        """Return structured lists by market segment: NIFTY50, NIFTY100, FUTURE_STOCKS, INDEX_FUTURES, MCX, GLOBAL_SPOT."""
+        self._ensure_catalog_loaded()
+        seg = segment.strip().upper()
+        curated_by_sym = {sym: meta for sym, meta in ANGELONE_NSE_SCRIP_TOKENS.items()}
+        out: list[Instrument] = []
+
+        def _make_eq(sym: str) -> Instrument | None:
+            meta = curated_by_sym.get(sym)
+            entry = self._catalog_by_symbol.get(sym)
+            if meta:
+                return self._build_nse_instrument(
+                    sym,
+                    token=meta["token"],
+                    angel_symbol=meta["symbol"],
+                    company_name=meta["name"],
+                    tick=meta["tick"],
+                    sector=str(meta.get("sector") or "Equity"),
+                )
+            if entry:
+                return self._build_nse_instrument(
+                    sym,
+                    token=entry["tok"],
+                    angel_symbol=entry["tsym"],
+                    company_name=self._yf_name_cache.get(sym) or f"{sym} (NSE Equity)",
+                    tick=Decimal(str(entry.get("tick") or "0.05")),
+                    lot_size=int(entry.get("lot") or 1),
+                )
+            return None
+
+        if seg in {"GLOBAL_SPOT", "ALL"}:
+            for g_sym, gm in GLOBAL_SPOT_INSTRUMENTS.items():
+                out.append(
                     Instrument(
-                        instrument_id=inst_id,
+                        instrument_id=f"in_global_{g_sym.lower()}",
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.GLOBAL,
+                        symbol=g_sym,
+                        canonical_code=f"GLOBAL:{g_sym}",
+                        company_name=str(gm["name"]),
+                        asset_type=str(gm["asset_type"]),
+                        currency="INR" if g_sym == "USDINR" else "USD",
+                        tick_size=gm["tick"],
+                        lot_size=1,
+                        sector=str(gm["sector"]),
+                        provider_symbols={"yahoo": str(gm["yahoo"])},
+                    )
+                )
+
+        if seg in {"INDEX_FUTURES", "ALL"}:
+            for base_idx in sorted(self._nfo_idx_fut_by_symbol.keys()):
+                ne = self._nfo_idx_fut_by_symbol[base_idx]
+                out.append(
+                    Instrument(
+                        instrument_id=f"in_nfo_{base_idx.lower()}",
                         market_code=MarketCode.IN,
                         exchange_code=ExchangeCode.NFO,
-                        symbol=sym_fut,
-                        canonical_code=f"NFO:{sym_fut}",
-                        company_name=f"{fut_sym} Stock Futures ({fut_entry['tsym']})",
+                        symbol=f"{base_idx}FUT",
+                        canonical_code=f"NFO:{base_idx}FUT",
+                        company_name=f"{base_idx} Futures ({ne['tsym']})",
                         asset_type=AssetType.FUTURES.value,
                         currency="INR",
                         tick_size=Decimal("0.05"),
-                        lot_size=int(fut_entry.get("lot") or 1),
-                        sector="Stock Futures",
-                        provider_symbols={"angelone": fut_entry["tok"], "angelone_symbol": fut_entry["tsym"]},
+                        lot_size=int(ne.get("lot") or 1),
+                        sector="Index Futures",
+                        provider_symbols={"angelone": ne["tok"], "angelone_symbol": ne["tsym"]},
                     )
                 )
-                seen_ids.add(inst_id)
 
-        return matches[:limit]
+        if seg in {"MCX", "ALL"}:
+            mcx_priority = ("GOLD", "GOLDM", "SILVER", "SILVERM", "CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "ALUMINIUM", "LEAD")
+            mcx_keys = list(mcx_priority) + sorted(k for k in self._mcx_fut_by_symbol.keys() if k not in mcx_priority)
+            for ms in mcx_keys:
+                me = self._mcx_fut_by_symbol.get(ms)
+                if not me:
+                    continue
+                out.append(
+                    Instrument(
+                        instrument_id=f"in_mcx_{ms.lower()}",
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.MCX,
+                        symbol=ms,
+                        canonical_code=f"MCX:{ms}",
+                        company_name=f"{ms} MCX Futures ({me['tsym']})",
+                        asset_type=AssetType.COMMODITY.value,
+                        currency="INR",
+                        tick_size=Decimal(str(me.get("tick") or "1.00")),
+                        lot_size=int(me.get("lot") or 1),
+                        sector="MCX Commodities",
+                        provider_symbols={"angelone": me["tok"], "angelone_symbol": me["tsym"]},
+                    )
+                )
+
+        if seg in {"FUTURE_STOCKS", "ALL"}:
+            for fs in sorted(self._nfo_fut_by_symbol.keys()):
+                fe = self._nfo_fut_by_symbol[fs]
+                out.append(
+                    Instrument(
+                        instrument_id=f"in_nfo_{fs.lower()}",
+                        market_code=MarketCode.IN,
+                        exchange_code=ExchangeCode.NFO,
+                        symbol=f"{fs}FUT",
+                        canonical_code=f"NFO:{fs}FUT",
+                        company_name=f"{fs} Future ({fe['tsym']})",
+                        asset_type=AssetType.FUTURES.value,
+                        currency="INR",
+                        tick_size=Decimal("0.05"),
+                        lot_size=int(fe.get("lot") or 1),
+                        sector="Stock Futures",
+                        provider_symbols={"angelone": fe["tok"], "angelone_symbol": fe["tsym"]},
+                    )
+                )
+
+        if seg == "NIFTY50":
+            for sym in NIFTY_50_SYMBOLS:
+                inst = _make_eq(sym)
+                if inst is not None:
+                    out.append(inst)
+        elif seg in {"NIFTY100", "ALL"}:
+            for sym in NIFTY_50_SYMBOLS + NIFTY_NEXT_50_EXTRA:
+                inst = _make_eq(sym)
+                if inst is not None:
+                    out.append(inst)
+
+        return out[:limit]
+
+    def _fetch_yahoo_global_chart(
+        self, yahoo_sym: str, timeframe: str = "5m"
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Fetch live Global Spot/Commodity candles + meta from Yahoo Finance chart API."""
+        iv_map = {
+            "1m": ("1m", "2d", 1),
+            "5m": ("5m", "5d", 5),
+            "10m": ("5m", "5d", 5),
+            "15m": ("15m", "1mo", 15),
+            "30m": ("30m", "1mo", 30),
+            "1h": ("60m", "1mo", 60),
+            "1d": ("1d", "1y", 1440),
+        }
+        yv, rng, step_min = iv_map.get(timeframe, ("5m", "5d", 5))
+        url = (
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yahoo_sym)}"
+            f"?range={rng}&interval={yv}"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            doc = json.loads(resp.read().decode("utf-8"))
+        res_list = (doc.get("chart") or {}).get("result") or []
+        if not res_list:
+            raise ProviderUnavailableError(self.provider_code, f"No Global feed rows for {yahoo_sym}")
+        r0 = res_list[0]
+        meta = r0.get("meta") or {}
+        ts_list = r0.get("timestamp") or []
+        q0 = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+        opens = q0.get("open") or []
+        highs = q0.get("high") or []
+        lows = q0.get("low") or []
+        closes = q0.get("close") or []
+        vols = q0.get("volume") or []
+        rows: list[dict[str, Any]] = []
+        for idx, ts in enumerate(ts_list):
+            if idx >= len(closes):
+                break
+            o, h, l, c = opens[idx], highs[idx], lows[idx], closes[idx]
+            if o is None or h is None or l is None or c is None:
+                continue
+            rows.append(
+                {
+                    "ts": int(ts),
+                    "o": Decimal(str(round(float(o), 4))),
+                    "h": Decimal(str(round(float(h), 4))),
+                    "l": Decimal(str(round(float(l), 4))),
+                    "c": Decimal(str(round(float(c), 4))),
+                    "v": int(vols[idx] or 0) if idx < len(vols) else 0,
+                    "step_min": step_min,
+                }
+            )
+        return meta, rows
 
     def get_quotes(
         self, instruments: list[Instrument], *, as_of_utc: datetime | None = None
@@ -849,6 +1166,39 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
                 else:
                     missing_instruments.append(inst)
 
+            if not missing_instruments:
+                return snapshots
+
+            # Handle GLOBAL instruments (XAUUSD, XAGUSD, USOIL, USDINR, EURUSD) cleanly via Yahoo live feed
+            remaining_missing: list[Instrument] = []
+            for m in missing_instruments:
+                if m.exchange_code == ExchangeCode.GLOBAL:
+                    ysym = m.provider_symbols.get("yahoo") or GLOBAL_SPOT_INSTRUMENTS.get(m.symbol, {}).get("yahoo")
+                    if ysym:
+                        try:
+                            meta, rows = self._fetch_yahoo_global_chart(ysym, "5m")
+                            ltp_raw = meta.get("regularMarketPrice") or (rows[-1]["c"] if rows else None)
+                            prev_raw = meta.get("chartPreviousClose") or meta.get("previousClose") or ltp_raw
+                            if ltp_raw is not None:
+                                snap = QuoteSnapshot(
+                                    instrument_id=m.instrument_id,
+                                    last_price=Decimal(str(round(float(ltp_raw), 4))),
+                                    prev_close=Decimal(str(round(float(prev_raw), 4))),
+                                    volume=int(meta.get("regularMarketVolume") or (rows[-1]["v"] if rows else 0)),
+                                    quote_timestamp_utc=now,
+                                    fetched_at_utc=now,
+                                    source_provider="yahoo_global_spot",
+                                    is_delayed=False,
+                                    delay_seconds=0,
+                                )
+                                self._quote_cache[m.instrument_id] = (now_ts, snap)
+                                snapshots[m.instrument_id] = snap
+                        except Exception as exc:
+                            logger.debug("Global quote fetch skipped for %s: %s", m.symbol, exc)
+                else:
+                    remaining_missing.append(m)
+
+            missing_instruments = remaining_missing
             if not missing_instruments:
                 return snapshots
 
@@ -1119,6 +1469,43 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         start_utc: datetime,
         end_utc: datetime,
     ) -> list[OHLCVBar]:
+        if instrument.exchange_code == ExchangeCode.GLOBAL:
+            cache_key = (instrument.instrument_id, timeframe)
+            cache_ttl = 30.0 if timeframe == "1d" else (5.0 if timeframe == "1m" else 15.0)
+            with self._bars_lock:
+                cached_entry = self._bars_cache.get(cache_key)
+                if cached_entry is not None and (time.time() - cached_entry[0]) < cache_ttl:
+                    return [b for b in cached_entry[2] if b.bar_start_utc >= start_utc and b.bar_start_utc <= end_utc]
+            ysym = instrument.provider_symbols.get("yahoo") or GLOBAL_SPOT_INSTRUMENTS.get(instrument.symbol, {}).get("yahoo")
+            if not ysym:
+                raise ProviderUnavailableError(self.provider_code, f"No Global symbol mapped for {instrument.symbol}")
+            _meta, rows = self._fetch_yahoo_global_chart(ysym, timeframe)
+            now_dt = datetime.now(timezone.utc)
+            out_bars: list[OHLCVBar] = []
+            for r in rows:
+                dt = datetime.fromtimestamp(r["ts"], tz=timezone.utc)
+                b_end = dt + timedelta(minutes=int(r["step_min"]))
+                out_bars.append(
+                    OHLCVBar(
+                        instrument_id=instrument.instrument_id,
+                        timeframe=timeframe,
+                        bar_start_utc=dt,
+                        bar_end_utc=b_end,
+                        open=r["o"],
+                        high=r["h"],
+                        low=r["l"],
+                        close=r["c"],
+                        volume=int(r["v"]),
+                        is_complete=(b_end <= now_dt),
+                        source_provider="yahoo_global_spot",
+                        fetched_at_utc=now_dt,
+                    )
+                )
+            with self._bars_lock:
+                if out_bars:
+                    self._bars_cache[cache_key] = (time.time(), out_bars[0].bar_start_utc, out_bars)
+            return [b for b in out_bars if b.bar_start_utc >= start_utc and b.bar_start_utc <= end_utc]
+
         tok = (
             instrument.provider_symbols.get("angelone")
             or ANGELONE_NSE_SCRIP_TOKENS.get(instrument.symbol, {}).get("token")

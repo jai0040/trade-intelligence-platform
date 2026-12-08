@@ -19,6 +19,7 @@ from app.markets.service import (
     build_all_market_statuses,
     fetch_instrument_pro_analytics,
     inspect_instrument_order_block,
+    list_instruments_by_segment,
     run_instrument_backtest,
     search_instruments,
 )
@@ -183,3 +184,29 @@ def test_order_block_inspect_and_live_signal_sync() -> None:
     assert updated2 >= 1
     assert hub.signals_by_id["sig-1"]["current_status"] == "Target Hit"
     assert len(hub.outcomes) == 1
+
+
+def test_catalog_segments_and_xauusd_nfo_future_stocks() -> None:
+    mock_in = MockMarketDataProvider()
+    monitor = ProviderHealthMonitor()
+    settings = Settings()
+
+    xau_hits = search_instruments("XAUUSD", market_filter="IN", providers={MarketCode.IN: mock_in})
+    assert any(h.canonical_code == "GLOBAL:XAUUSD" for h in xau_hits)
+
+    fut_list = list_instruments_by_segment("FUTURE_STOCKS", market_filter="IN", providers={MarketCode.IN: mock_in})
+    assert any(i.exchange_code == ExchangeCode.NFO and i.symbol.endswith("FUT") for i in fut_list)
+
+    gl_list = list_instruments_by_segment("GLOBAL_SPOT", market_filter="IN", providers={MarketCode.IN: mock_in})
+    assert any(i.symbol == "XAUUSD" and i.currency == "USD" for i in gl_list)
+
+    pro_xau = fetch_instrument_pro_analytics(
+        "in_global_xauusd",
+        timeframe="5m",
+        providers={MarketCode.IN: mock_in},
+        monitor=monitor,
+        settings=settings,
+    )
+    assert pro_xau["instrument"]["canonical_code"] == "GLOBAL:XAUUSD"
+    assert pro_xau["instrument"]["currency"] == "USD"
+    assert "regime" in pro_xau["pro_analytics"]

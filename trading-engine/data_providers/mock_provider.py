@@ -418,8 +418,69 @@ class MockMarketDataProvider(MarketDataProvider):
                 "pattern": "reclaim",
                 "base_vol": 280_000,
             },
+            {
+                "id": "in_nfo_tcs",
+                "exchange": ExchangeCode.NFO,
+                "symbol": "TCSFUT",
+                "name": "TCS Stock Futures (Active)",
+                "asset_type": AssetType.FUTURES.value,
+                "sector": "Stock Futures",
+                "base_price": Decimal("2680.00"),
+                "tick": Decimal("0.05"),
+                "pattern": "breakout",
+                "base_vol": 180_000,
+            },
+            {
+                "id": "in_nfo_reliance",
+                "exchange": ExchangeCode.NFO,
+                "symbol": "RELIANCEFUT",
+                "name": "RELIANCE Stock Futures (Active)",
+                "asset_type": AssetType.FUTURES.value,
+                "sector": "Stock Futures",
+                "base_price": Decimal("1338.00"),
+                "tick": Decimal("0.05"),
+                "pattern": "breakout",
+                "base_vol": 240_000,
+            },
+            {
+                "id": "in_global_xauusd",
+                "exchange": ExchangeCode.GLOBAL,
+                "symbol": "XAUUSD",
+                "name": "Gold Spot / COMEX USD (XAU/USD)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "Global Commodities",
+                "base_price": Decimal("3809.70"),
+                "tick": Decimal("0.10"),
+                "pattern": "breakout",
+                "base_vol": 125_000,
+            },
+            {
+                "id": "in_global_xagusd",
+                "exchange": ExchangeCode.GLOBAL,
+                "symbol": "XAGUSD",
+                "name": "Silver Spot / COMEX USD (XAG/USD)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "Global Commodities",
+                "base_price": Decimal("45.50"),
+                "tick": Decimal("0.01"),
+                "pattern": "bull_flag",
+                "base_vol": 85_000,
+            },
+            {
+                "id": "in_global_usoil",
+                "exchange": ExchangeCode.GLOBAL,
+                "symbol": "USOIL",
+                "name": "WTI Crude Oil USD (USOIL)",
+                "asset_type": AssetType.COMMODITY.value,
+                "sector": "Global Commodities",
+                "base_price": Decimal("81.99"),
+                "tick": Decimal("0.01"),
+                "pattern": "reclaim",
+                "base_vol": 110_000,
+            },
         ):
             f_canonical = f"{f_spec['exchange'].value}:{f_spec['symbol']}"
+            f_currency = "USD" if f_spec["exchange"] == ExchangeCode.GLOBAL else "INR"
             f_inst = Instrument(
                 instrument_id=str(f_spec["id"]),
                 market_code=MarketCode.IN,
@@ -428,7 +489,7 @@ class MockMarketDataProvider(MarketDataProvider):
                 canonical_code=f_canonical,
                 company_name=str(f_spec["name"]),
                 asset_type=str(f_spec["asset_type"]),
-                currency="INR",
+                currency=f_currency,
                 tick_size=Decimal(str(f_spec["tick"])),
                 lot_size=1,
                 sector=str(f_spec["sector"]),
@@ -474,6 +535,21 @@ class MockMarketDataProvider(MarketDataProvider):
             ):
                 out.append(inst)
         return out[:limit]
+
+    def list_catalog_segment(self, segment: str = "ALL", limit: int = 250) -> list[Instrument]:
+        seg = segment.strip().upper()
+        all_in = list(self._extra_instruments.values()) + self.get_universe(MarketCode.IN)
+        if seg == "GLOBAL_SPOT":
+            return [i for i in all_in if i.exchange_code == ExchangeCode.GLOBAL][:limit]
+        if seg == "MCX":
+            return [i for i in all_in if i.exchange_code == ExchangeCode.MCX][:limit]
+        if seg == "INDEX_FUTURES":
+            return [i for i in all_in if i.exchange_code == ExchangeCode.NFO and "INDEX" in (i.sector or "").upper()][:limit]
+        if seg == "FUTURE_STOCKS":
+            return [i for i in all_in if i.exchange_code == ExchangeCode.NFO and "STOCK" in (i.sector or "").upper()][:limit]
+        if seg in {"NIFTY50", "NIFTY100"}:
+            return [i for i in all_in if i.exchange_code in {ExchangeCode.NSE, ExchangeCode.BSE}][:limit]
+        return all_in[:limit]
 
     def get_quotes(
         self, instruments: list[Instrument], *, as_of_utc: datetime | None = None
@@ -529,9 +605,10 @@ class MockMarketDataProvider(MarketDataProvider):
         start_d = start_utc.astimezone(tz).date()
         end_d = end_utc.astimezone(tz).date()
         trading_dates: list[date] = []
+        sess_ex = ExchangeCode.MCX if instrument.exchange_code == ExchangeCode.GLOBAL else instrument.exchange_code
         cursor = start_d
         while cursor <= end_d:
-            sess = adapter.get_session_window(instrument.exchange_code, cursor)
+            sess = adapter.get_session_window(sess_ex, cursor)
             if sess.is_trading_day and sess.open_utc is not None and sess.close_utc is not None:
                 trading_dates.append(cursor)
             cursor += timedelta(days=1)
@@ -548,7 +625,7 @@ class MockMarketDataProvider(MarketDataProvider):
 
         prev_close_f = base * 0.96
         for idx, d in enumerate(trading_dates):
-            sess = adapter.get_session_window(instrument.exchange_code, d)
+            sess = adapter.get_session_window(sess_ex, d)
             assert sess.open_utc is not None and sess.close_utc is not None
             r = _seed_float(f"{instrument.canonical_code}:1d:{d.isoformat()}")
             wave = math.sin(idx / 5.0) * 0.006 + (r - 0.5) * 0.008
@@ -646,9 +723,10 @@ class MockMarketDataProvider(MarketDataProvider):
         fetched_at = datetime.now(timezone.utc)
 
         bars: list[OHLCVBar] = []
+        sess_ex = ExchangeCode.MCX if instrument.exchange_code == ExchangeCode.GLOBAL else instrument.exchange_code
         cursor = start_d
         while cursor <= end_d:
-            sess = adapter.get_session_window(instrument.exchange_code, cursor)
+            sess = adapter.get_session_window(sess_ex, cursor)
             if sess.is_trading_day and sess.open_utc is not None and sess.close_utc is not None:
                 slot = sess.open_utc
                 bar_idx = 0

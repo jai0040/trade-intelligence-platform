@@ -127,7 +127,7 @@ export interface IndexSnapshot {
 export interface InstrumentSummary {
   instrument_id: string;
   market_code: "IN" | "US";
-  exchange_code: "NSE" | "BSE" | "NFO" | "MCX" | "NASDAQ" | "NYSE";
+  exchange_code: "NSE" | "BSE" | "NFO" | "MCX" | "GLOBAL" | "NASDAQ" | "NYSE";
   symbol: string;
   canonical_code: string;
   company_name: string;
@@ -459,6 +459,24 @@ export const searchInstruments = (q: string, market: "ALL" | "IN" | "US" = "ALL"
   apiFetch<InstrumentSummary[]>(
     `/api/v1/instruments/search?q=${encodeURIComponent(q)}&market=${market}`
   );
+export type CatalogSegment =
+  | "ALL"
+  | "NIFTY50"
+  | "NIFTY100"
+  | "FUTURE_STOCKS"
+  | "INDEX_FUTURES"
+  | "MCX"
+  | "GLOBAL_SPOT";
+
+export const fetchInstrumentCatalog = (
+  segment: CatalogSegment = "ALL",
+  market: "ALL" | "IN" | "US" = "IN",
+  limit = 250
+) =>
+  apiFetch<InstrumentSummary[]>(
+    `/api/v1/instruments/catalog?segment=${encodeURIComponent(segment)}&market=${market}&limit=${limit}`
+  );
+
 export const fetchInstrumentBars = (
   instrumentId: string,
   timeframe: ChartTimeframe = "5m",
