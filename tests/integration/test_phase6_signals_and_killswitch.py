@@ -70,14 +70,13 @@ def test_signals_scanner_news_disclosures_sizing_and_ai_query_endpoints() -> Non
         assert sizing_body["risk_validation"]["status"] == "PASSED"
         assert sizing_body["sizing"]["recommended_shares"] == 16  # 25% of 200k = 50k / 2950 = 16
 
-        # 6. Rate-limited AI Analyst query
+        # 6. Rate-limited AI Analyst query is restricted strictly to Super Admin (blocked for subscriber)
         ai_res = client.post(
             "/api/v1/ai-analyst/query",
             json={"question": "Summarize today's best India setups", "market_code": "IN"},
             headers=_csrf_headers(client),
         )
-        assert ai_res.status_code == 200
-        assert "SIGNALS-ONLY" in ai_res.json()["disclaimer"]
+        assert ai_res.status_code == 403
 
 
 def test_admin_kill_switch_halts_workflows_and_writes_audit_log() -> None:

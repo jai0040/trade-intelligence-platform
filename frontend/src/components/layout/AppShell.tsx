@@ -31,6 +31,7 @@ import {
   Star,
   Sun,
   TrendingUp,
+  UserCircle,
   Wifi,
   WifiOff,
   X,
@@ -73,6 +74,8 @@ interface NavItem {
   group: "Markets" | "Intelligence & Flow" | "Portfolio & Logs" | "Research & Account" | "Administration";
   badge?: string;
   adminOnly?: boolean;
+  superAdminOnly?: boolean;
+  hiddenInSidebar?: boolean;
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -90,10 +93,10 @@ const SUBSCRIBER_NAV: NavItem[] = [
   { id: "journal", label: "Trading Journal", group: "Portfolio & Logs", icon: BookOpen },
   { id: "performance", label: "Historical Performance", group: "Portfolio & Logs", icon: BarChart3 },
   { id: "news", label: "News & Filings", group: "Research & Account", icon: Newspaper },
-  { id: "ai-analyst", label: "AI Analyst", group: "Research & Account", icon: Bot },
+  { id: "ai-analyst", label: "AI Analyst", group: "Research & Account", superAdminOnly: true, icon: Bot },
   { id: "notifications", label: "Notifications", group: "Research & Account", icon: Bell },
   { id: "subscription", label: "Subscription & Billing", group: "Research & Account", icon: CreditCard },
-  { id: "settings", label: "Account Settings", group: "Research & Account", icon: Settings },
+  { id: "settings", label: "Account Settings", group: "Research & Account", hiddenInSidebar: true, icon: Settings },
   { id: "admin", label: "Super Admin Panel", group: "Administration", adminOnly: true, icon: ShieldAlert },
 ];
 
@@ -187,9 +190,15 @@ export function AppShell({
   };
 
   const visibleNav = SUBSCRIBER_NAV.filter((item) => {
+    if (item.hiddenInSidebar) return false;
     if (!ENABLE_US_MARKET && item.id === "us-market") return false;
+    if (item.superAdminOnly) return user?.role === "super_admin";
     return !item.adminOnly || user?.role === "super_admin" || user?.role === "admin";
-  });
+  }).map((item) =>
+    item.id === "admin" && user?.role === "admin"
+      ? { ...item, label: "Admin Panel" }
+      : item
+  );
 
   const openSidebar = () => {
     if (closeSidebarTimerRef.current !== null) {
@@ -567,15 +576,32 @@ export function AppShell({
             </button>
 
             {user ? (
-              <button
-                type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs hover:bg-muted transition-colors"
-                title={`Signed in as ${user.email}`}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Sign Out</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleNavSelect("settings")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors",
+                    activeNav === "settings"
+                      ? "border-accent bg-accent/15 text-accent font-semibold"
+                      : "border-border hover:bg-muted text-foreground"
+                  )}
+                  title={`Account Details & Change Password (${user.full_name} • ${user.email})`}
+                >
+                  <UserCircle className="h-3.5 w-3.5 text-accent" />
+                  <span className="hidden md:inline max-w-[110px] truncate">{user.full_name || "Account"}</span>
+                  <span className="md:hidden">Account</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs hover:bg-muted transition-colors"
+                  title={`Sign out (${user.email})`}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Sign Out</span>
+                </button>
+              </div>
             ) : (
               <Link
                 href="/login"

@@ -997,6 +997,7 @@ export interface AdminOverview {
   mrr_inr: string;
   mrr_usd: string;
   active_sessions_count: number;
+  active_session_users_count?: number;
   kill_switch: { enabled: boolean; source: string };
   trading_mode: string;
 }
@@ -1011,6 +1012,7 @@ export interface AdminUserItem {
   is_email_verified: boolean;
   created_at: string;
   last_login_at: string | null;
+  active_sessions_count?: number;
   active_session?: {
     id: string;
     ip_address: string | null;
@@ -1026,6 +1028,25 @@ export interface AdminUserItem {
     currency: string;
     current_period_end: string | null;
   } | null;
+}
+
+export interface ActiveSessionItem {
+  session_id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  ip_address: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+}
+
+export interface AdminActiveSessionsResponse {
+  total_active_session_users: number;
+  total_active_sessions: number;
+  items: ActiveSessionItem[];
 }
 
 export interface AdminUserListResponse {
@@ -1080,6 +1101,9 @@ export interface WorkflowRunItem {
 }
 
 export const fetchAdminOverview = () => apiFetch<AdminOverview>("/api/v1/admin/overview");
+
+export const fetchAdminActiveSessions = () =>
+  apiFetch<AdminActiveSessionsResponse>("/api/v1/admin/sessions/active");
 
 export const fetchAdminUsers = (params?: {
   search?: string;

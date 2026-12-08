@@ -510,7 +510,7 @@ export default function TradingIntelligenceDashboardPage() {
               disclosures={disclosures}
               stockActNotice={stockActNotice}
             />
-          ) : activeNav === "ai-analyst" ? (
+          ) : activeNav === "ai-analyst" && user.role === "super_admin" ? (
             <AIAnalystView marketScope={marketScope} />
           ) : activeNav === "watchlist" ? (
             <WatchlistView
@@ -542,8 +542,8 @@ export default function TradingIntelligenceDashboardPage() {
             <JournalView />
           ) : activeNav === "performance" ? (
             <PerformanceView marketScope={marketScope} />
-          ) : activeNav === "admin" ? (
-            <SuperAdminView />
+          ) : activeNav === "admin" && (user.role === "super_admin" || user.role === "admin") ? (
+            <SuperAdminView currentUser={user} />
           ) : activeNav === "subscription" ? (
             <SubscriptionBillingView user={user} onRefresh={loadDashboardData} />
           ) : null}

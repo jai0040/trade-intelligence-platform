@@ -138,3 +138,58 @@ def test_broker_csv_and_xlsx_parsing_and_fifo() -> None:
         ["Scrip Name", "Buy/Sell", "Qty", "Rate"],
         ["INFY", "BUY", "8", "1850.5"],
     ]
+
+
+def test_admin_target_permission_and_active_sessions_schema() -> None:
+    import types
+    import uuid
+    from app.admin.router import _enforce_admin_target_permission
+    from app.admin.schemas import AdminActiveSessionsResponse, AdminOverviewResponse
+    from app.core.errors import APIError
+
+    sa_id = uuid.uuid4()
+    adm_id = uuid.uuid4()
+    other_adm_id = uuid.uuid4()
+    sub_id = uuid.uuid4()
+
+    auth_admin = types.SimpleNamespace(role_code="admin", user=types.SimpleNamespace(id=adm_id))
+    auth_super = types.SimpleNamespace(role_code="super_admin", user=types.SimpleNamespace(id=sa_id))
+
+    target_sa = types.SimpleNamespace(id=sa_id, role=types.SimpleNamespace(code="super_admin"))
+    target_other_admin = types.SimpleNamespace(id=other_adm_id, role=types.SimpleNamespace(code="admin"))
+    target_self = types.SimpleNamespace(id=adm_id, role=types.SimpleNamespace(code="admin"))
+    target_sub = types.SimpleNamespace(id=sub_id, role=types.SimpleNamespace(code="subscriber"))
+
+    # Admin can act on subscriber and self
+    _enforce_admin_target_permission(auth_admin, target_sub)
+    _enforce_admin_target_permission(auth_admin, target_self)
+
+    # Admin is blocked from acting on super_admin or other admin accounts
+    for forbidden_target in (target_sa, target_other_admin):
+        raised = False
+        try:
+            _enforce_admin_target_permission(auth_admin, forbidden_target)
+        except APIError as exc:
+            assert exc.status_code == 403
+            raised = True
+        assert raised
+
+    # Super Admin can act on all
+    for target in (target_sa, target_other_admin, target_self, target_sub):
+        _enforce_admin_target_permission(auth_super, target)
+
+    ov = AdminOverviewResponse(
+        total_users=3,
+        active_users=3,
+        inactive_users=0,
+        subscriptions_by_status={"active": 3},
+        mrr_inr=Decimal("2997.00"),
+        mrr_usd=Decimal("0.00"),
+        active_sessions_count=2,
+        active_session_users_count=2,
+        kill_switch={"enabled": False, "source": "redis_db"},
+        trading_mode="SIGNALS_ONLY",
+    )
+    assert ov.active_session_users_count == 2
+    sess_resp = AdminActiveSessionsResponse(total_active_session_users=2, total_active_sessions=2, items=[])
+    assert sess_resp.total_active_session_users == 2

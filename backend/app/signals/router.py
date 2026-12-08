@@ -17,6 +17,7 @@ from app.authentication.dependencies import (
     get_db,
     get_redis,
     require_csrf,
+    require_roles,
 )
 from app.core.errors import APIError
 from app.core.rate_limit import enforce_rate_limit
@@ -252,7 +253,7 @@ def position_size_calculator(
 def ai_analyst_query(
     payload: AIAnalystQueryRequest,
     request: Request,
-    auth: AuthContext = Depends(get_current_auth),
+    auth: AuthContext = Depends(require_roles("super_admin")),
     redis_client: Any | None = Depends(get_redis),
 ) -> AIAnalystQueryResponse:
     """Rate-limited AI explanation query over deterministic risk-validated signals."""

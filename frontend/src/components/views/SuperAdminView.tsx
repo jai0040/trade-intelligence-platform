@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Lock,
   Pencil,
   Play,
   Plus,
@@ -35,6 +36,7 @@ import {
   createAdminPlan,
   createAdminUser,
   deleteAdminUser,
+  fetchAdminActiveSessions,
   fetchAdminAuditLogs,
   fetchAdminOverview,
   fetchAdminProviderStatus,
@@ -47,22 +49,27 @@ import {
   triggerAdminWorkflow,
   updateAdminUser,
   updateAdminUserStatus,
+  type ActiveSessionItem,
+  type AdminActiveSessionsResponse,
   type AdminOverview,
   type AdminUserItem,
   type AuditLogItem,
   type SubscriptionPlanItem,
+  type UserProfile,
   type WorkflowRunItem,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
-type AdminTab = "overview" | "users" | "workflows" | "providers" | "plans" | "audit" | "killswitch";
+type AdminTab = "overview" | "users" | "sessions" | "workflows" | "providers" | "plans" | "audit" | "killswitch";
 
-export function SuperAdminView() {
+export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | null }) {
+  const isSuperAdmin = currentUser?.role === "super_admin";
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [activeSessions, setActiveSessions] = useState<AdminActiveSessionsResponse | null>(null);
   const [userSearch, setUserSearch] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState("");
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
@@ -104,7 +111,7 @@ export function SuperAdminView() {
   const [editRole, setEditRole] = useState<"subscriber" | "admin" | "super_admin">("subscriber");
   const [editCountry, setEditCountry] = useState<"IN" | "US" | "GB" | "SG" | "AE" | "CA" | "AU" | "OTHER">("IN");
   const [savingUserEdit, setSavingUserEdit] = useState(false);
-  const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "PENDING" | "ACTIVE">("ALL");
+  const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "ONLINE" | "PENDING" | "ACTIVE">("ALL");
   const [deletingUser, setDeletingUser] = useState<AdminUserItem | null>(null);
   const [deletingSubmitting, setDeletingSubmitting] = useState(false);
   const savingEditLock = useRef(false);
@@ -125,9 +132,10 @@ export function SuperAdminView() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ovRes, uRes, wRes, pRes, aRes, plansRes] = await Promise.allSettled([
+      const [ovRes, uRes, sessRes, wRes, pRes, aRes, plansRes] = await Promise.allSettled([
         fetchAdminOverview(),
-        fetchAdminUsers({ search: userSearch || undefined, role: userRoleFilter || undefined }),
+        fetchAdminUsers({ search: userSearch || undefined, role: userRoleFilter || undefined, limit: 100 }),
+        fetchAdminActiveSessions(),
         fetchAdminWorkflows(),
         fetchAdminProviderStatus(),
         fetchAdminAuditLogs({ limit: 50 }),
@@ -136,6 +144,7 @@ export function SuperAdminView() {
 
       if (ovRes.status === "fulfilled") setOverview(ovRes.value);
       if (uRes.status === "fulfilled") setUsers(uRes.value.items);
+      if (sessRes.status === "fulfilled") setActiveSessions(sessRes.value);
       if (wRes.status === "fulfilled") setWorkflows(wRes.value.workflows);
       if (pRes.status === "fulfilled") setProviderTelemetry(pRes.value.telemetry);
       if (aRes.status === "fulfilled") setAuditLogs(aRes.value);
@@ -149,6 +158,21 @@ export function SuperAdminView() {
       setError(err instanceof Error ? err.message : "Failed to load admin data");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const refreshLiveSessions = async () => {
+    try {
+      const [ov, u, sess] = await Promise.all([
+        fetchAdminOverview(),
+        fetchAdminUsers({ search: userSearch || undefined, role: userRoleFilter || undefined, limit: 100 }),
+        fetchAdminActiveSessions(),
+      ]);
+      setOverview(ov);
+      setUsers(u.items);
+      setActiveSessions(sess);
+    } catch {
+      // Ignore silent background session poll failures
     }
   };
 
@@ -357,6 +381,11 @@ export function SuperAdminView() {
 
   useEffect(() => {
     void loadAll();
+    const poll = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshLiveSessions();
+    }, 10_000);
+    return () => window.clearInterval(poll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userSearch, userRoleFilter]);
 
@@ -426,10 +455,12 @@ export function SuperAdminView() {
         <div>
           <h1 className="text-xl font-semibold flex items-center gap-2">
             <ShieldAlert className="h-5 w-5 text-accent" />
-            Super Admin Control Plane
+            {isSuperAdmin ? "Super Admin Control Plane" : "Admin Control Panel"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Central administration: multi-tenant users, session eviction, kill-switch, provider telemetry, and immutable audit logs.
+            {isSuperAdmin
+              ? "Central administration: multi-tenant users, live active session users, kill-switch, provider telemetry, plan pricing, and audit logs."
+              : "Operations panel: manage Subscriber accounts, monitor live Active Session users, check workflows & providers (Super Admin & other Admin accounts are protected)."}
           </p>
         </div>
         <button
@@ -465,10 +496,11 @@ export function SuperAdminView() {
       <div className="border-b border-border flex gap-2 overflow-x-auto text-xs font-mono">
         {[
           ["overview", "Overview KPIs"],
-          ["users", "User Directory"],
+          ["users", `User Directory (${users.length})`],
+          ["sessions", `Active Sessions (${activeSessions?.total_active_session_users ?? overview?.active_session_users_count ?? overview?.active_sessions_count ?? 0})`],
           ["workflows", "Workflow Engine"],
           ["providers", "Provider Telemetry"],
-          ["plans", "Plan Configurator"],
+          ...(isSuperAdmin ? [["plans", "Plan Configurator"]] : []),
           ["audit", "Audit Logs"],
           ["killswitch", "Emergency Kill Switch"],
         ].map(([key, label]) => (
@@ -497,11 +529,22 @@ export function SuperAdminView() {
               <div className="text-2xl font-bold">{overview.total_users}</div>
               <div className="text-[10px] text-emerald-400">{overview.active_users} active • {overview.inactive_users} disabled</div>
             </div>
-            <div className="rounded-xl border border-border bg-card p-4 space-y-1">
-              <div className="text-[11px] text-muted-foreground">Active Sessions</div>
-              <div className="text-2xl font-bold text-accent">{overview.active_sessions_count}</div>
-              <div className="text-[10px] text-muted-foreground">Single session enforced</div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab("sessions")}
+              className="text-left rounded-xl border border-border hover:border-accent/50 bg-card p-4 space-y-1 transition-colors"
+            >
+              <div className="text-[11px] text-muted-foreground flex items-center justify-between">
+                <span>Active Session Users</span>
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              </div>
+              <div className="text-2xl font-bold text-accent">
+                {overview.active_session_users_count ?? activeSessions?.total_active_session_users ?? overview.active_sessions_count}
+              </div>
+              <div className="text-[10px] text-emerald-400">
+                {overview.active_sessions_count} live sessions • Click to inspect →
+              </div>
+            </button>
             <div className="rounded-xl border border-border bg-card p-4 space-y-1">
               <div className="text-[11px] text-muted-foreground">Estimated MRR (INR)</div>
               <div className="text-2xl font-bold text-emerald-400">
@@ -587,6 +630,7 @@ export function SuperAdminView() {
               {(
                 [
                   ["ALL", `All (${users.length})`],
+                  ["ONLINE", `Online (${users.filter((u) => Boolean(u.active_session)).length})`],
                   ["PENDING", `Pending Approval (${users.filter((u) => !u.is_active).length})`],
                   ["ACTIVE", `Active (${users.filter((u) => u.is_active).length})`],
                 ] as const
@@ -703,8 +747,12 @@ export function SuperAdminView() {
                     ariaLabel="New user role"
                     options={[
                       { value: "subscriber", label: "Subscriber (Signals User)" },
-                      { value: "admin", label: "Admin" },
-                      { value: "super_admin", label: "Super Admin" },
+                      ...(isSuperAdmin
+                        ? [
+                            { value: "admin", label: "Admin" },
+                            { value: "super_admin", label: "Super Admin" },
+                          ]
+                        : []),
                     ]}
                   />
                 </div>
@@ -881,19 +929,25 @@ export function SuperAdminView() {
                 </div>
                 <div>
                   <label className="text-muted-foreground block mb-1">Role</label>
-                  <MoneyWellSelect
-                    value={editRole}
-                    onChange={(val) =>
-                      setEditRole(val as "subscriber" | "admin" | "super_admin")
-                    }
-                    className="w-full py-2 font-mono"
-                    ariaLabel="Edit user role"
-                    options={[
-                      { value: "subscriber", label: "Subscriber (Signals User)" },
-                      { value: "admin", label: "Admin" },
-                      { value: "super_admin", label: "Super Admin" },
-                    ]}
-                  />
+                  {isSuperAdmin ? (
+                    <MoneyWellSelect
+                      value={editRole}
+                      onChange={(val) =>
+                        setEditRole(val as "subscriber" | "admin" | "super_admin")
+                      }
+                      className="w-full py-2 font-mono"
+                      ariaLabel="Edit user role"
+                      options={[
+                        { value: "subscriber", label: "Subscriber (Signals User)" },
+                        { value: "admin", label: "Admin" },
+                        { value: "super_admin", label: "Super Admin" },
+                      ]}
+                    />
+                  ) : (
+                    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono uppercase text-muted-foreground">
+                      {editRole} (Locked)
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="text-muted-foreground block mb-1">Region</label>
@@ -1103,16 +1157,34 @@ export function SuperAdminView() {
                 <tbody className="divide-y divide-border">
                   {users
                     .filter((u) =>
-                      userStatusFilter === "PENDING"
-                        ? !u.is_active
-                        : userStatusFilter === "ACTIVE"
-                          ? u.is_active
-                          : true
+                      userStatusFilter === "ONLINE"
+                        ? Boolean(u.active_session)
+                        : userStatusFilter === "PENDING"
+                          ? !u.is_active
+                          : userStatusFilter === "ACTIVE"
+                            ? u.is_active
+                            : true
                     )
-                    .map((u) => (
+                    .map((u) => {
+                      const isSelf = currentUser?.id === u.id;
+                      const isSubscriber = u.role === "subscriber";
+                      const canManageUser = isSuperAdmin || isSubscriber || isSelf;
+                      const canAdminDestructiveOrPlan = isSuperAdmin
+                        ? !isSelf
+                        : isSubscriber;
+                      const canRevoke = isSuperAdmin || isSubscriber;
+                      const canAssignPlan = isSuperAdmin || isSubscriber;
+                      return (
                     <tr key={u.id} className="hover:bg-muted/30">
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-foreground font-sans">{u.full_name}</div>
+                        <div className="font-semibold text-foreground font-sans flex items-center gap-1.5">
+                          <span>{u.full_name}</span>
+                          {isSelf && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono">
+                              YOU
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-muted-foreground">{u.email}</div>
                       </td>
                       <td className="px-4 py-3 font-semibold uppercase">{u.role}</td>
@@ -1141,7 +1213,11 @@ export function SuperAdminView() {
                       <td className="px-4 py-3 text-[11px]">
                         {u.active_session ? (
                           <div>
-                            <span className="text-accent font-semibold">{u.active_session.ip_address || "Local"}</span>
+                            <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              {u.active_session.ip_address || "Local"}
+                              {(u.active_sessions_count ?? 1) > 1 ? ` (${u.active_sessions_count})` : ""}
+                            </span>
                             <div className="text-[10px] text-muted-foreground">
                               Seen {formatUtcTimestamp(u.active_session.last_seen_at)}
                             </div>
@@ -1151,33 +1227,41 @@ export function SuperAdminView() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
+                        {!canManageUser ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-muted/40 text-muted-foreground text-[10px]">
+                            <Lock className="h-3 w-3" />
+                            <span>Protected</span>
+                          </span>
+                        ) : (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => openEditUserDrawer(u)}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-accent/40 text-accent hover:bg-accent/10 text-[10px]"
-                            title="Edit user name, email ID, password, or role"
+                            title="Edit user name, email ID, or password"
                           >
                             <Pencil className="h-3 w-3" />
                             <span>Edit</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingUser(null);
-                              setAssigningUser(u);
-                              if (u.subscription?.plan_code) {
-                                setAssignPlanCode(u.subscription.plan_code);
-                              } else if (plans[0]?.code) {
-                                setAssignPlanCode(plans[0].code);
-                              }
-                            }}
-                            className="px-2 py-1 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 text-[10px]"
-                            title="Assign or extend subscription plan"
-                          >
-                            Plan
-                          </button>
-                          {u.active_session && (
+                          {canAssignPlan && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUser(null);
+                                setAssigningUser(u);
+                                if (u.subscription?.plan_code) {
+                                  setAssignPlanCode(u.subscription.plan_code);
+                                } else if (plans[0]?.code) {
+                                  setAssignPlanCode(plans[0].code);
+                                }
+                              }}
+                              className="px-2 py-1 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 text-[10px]"
+                              title="Assign or extend subscription plan"
+                            >
+                              Plan
+                            </button>
+                          )}
+                          {u.active_session && canRevoke && !isSelf && (
                             <button
                               type="button"
                               onClick={() => handleRevokeSession(u.id)}
@@ -1187,35 +1271,148 @@ export function SuperAdminView() {
                               Revoke
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleToggleUserStatus(u.id, u.is_active)}
-                            className={cn(
-                              "px-2 py-1 rounded text-[10px] font-semibold",
-                              u.is_active
-                                ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25"
-                                : "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/35"
-                            )}
-                          >
-                            {u.is_active ? "Deactivate" : "Approve"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingUser(null);
-                              setAssigningUser(null);
-                              setDeletingUser(u);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-500/35 text-red-400 hover:bg-red-500/15 text-[10px]"
-                            title="Delete user permanently"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            <span>Delete</span>
-                          </button>
+                          {canAdminDestructiveOrPlan && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleUserStatus(u.id, u.is_active)}
+                                className={cn(
+                                  "px-2 py-1 rounded text-[10px] font-semibold",
+                                  u.is_active
+                                    ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25"
+                                    : "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/35"
+                                )}
+                              >
+                                {u.is_active ? "Deactivate" : "Approve"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUser(null);
+                                  setAssigningUser(null);
+                                  setDeletingUser(u);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-500/35 text-red-400 hover:bg-red-500/15 text-[10px]"
+                                title="Delete user permanently"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Delete</span>
+                              </button>
+                            </>
+                          )}
                         </div>
+                        )}
                       </td>
                     </tr>
-                  ))}
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2B: Live Active Session Users Monitor (Auto-refreshed every 10s) */}
+      {activeTab === "sessions" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono">
+                Total Active Session Users:{" "}
+                <strong className="text-emerald-400">
+                  {activeSessions?.total_active_session_users ?? overview?.active_session_users_count ?? 0}
+                </strong>
+              </div>
+              <div className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-mono">
+                Total Active Sessions:{" "}
+                <strong className="text-accent">
+                  {activeSessions?.total_active_sessions ?? overview?.active_sessions_count ?? 0}
+                </strong>
+              </div>
+              <span className="text-[11px] font-mono text-muted-foreground flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                Live Auto-Sync (10s)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshLiveSessions()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs hover:bg-muted"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Sync Sessions</span>
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono tabular-nums">
+                <thead className="bg-muted/40 text-muted-foreground text-[11px]">
+                  <tr>
+                    <th className="px-4 py-2.5">User</th>
+                    <th className="px-4 py-2.5">Role</th>
+                    <th className="px-4 py-2.5">IP / Client</th>
+                    <th className="px-4 py-2.5">Signed In</th>
+                    <th className="px-4 py-2.5">Last Seen</th>
+                    <th className="px-4 py-2.5">Expires</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {(activeSessions?.items ?? []).map((sess: ActiveSessionItem) => {
+                    const isSelf = currentUser?.id === sess.user_id;
+                    const canRevokeRow = (isSuperAdmin || sess.role === "subscriber") && !isSelf;
+                    return (
+                      <tr key={sess.session_id} className="hover:bg-muted/30">
+                        <td className="px-4 py-3">
+                          <div className="font-semibold font-sans text-foreground flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                            <span>{sess.full_name}</span>
+                            {isSelf && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono">
+                                YOU
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">{sess.email}</div>
+                        </td>
+                        <td className="px-4 py-3 uppercase font-semibold">{sess.role}</td>
+                        <td className="px-4 py-3">
+                          <div className="text-accent font-semibold">{sess.ip_address || "127.0.0.1"}</div>
+                          <div className="text-[10px] text-muted-foreground truncate max-w-[220px]">
+                            {sess.user_agent || "Browser Session"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-[11px]">{formatUtcTimestamp(sess.created_at)}</td>
+                        <td className="px-4 py-3 text-[11px] text-emerald-400">{formatUtcTimestamp(sess.last_seen_at)}</td>
+                        <td className="px-4 py-3 text-[11px] text-muted-foreground">{formatUtcTimestamp(sess.expires_at)}</td>
+                        <td className="px-4 py-3 text-right">
+                          {canRevokeRow ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeSession(sess.user_id)}
+                              className="px-2.5 py-1 rounded border border-red-500/35 text-red-400 hover:bg-red-500/15 text-[10px]"
+                            >
+                              Revoke
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-muted/40 text-muted-foreground text-[10px]">
+                              <Lock className="h-3 w-3" />
+                              <span>{isSelf ? "Current" : "Protected"}</span>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {(activeSessions?.items ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center font-sans text-muted-foreground">
+                        No active non-expired user sessions found.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

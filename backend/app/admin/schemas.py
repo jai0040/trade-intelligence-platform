@@ -131,6 +131,7 @@ class AdminOverviewResponse(BaseModel):
     mrr_inr: Decimal
     mrr_usd: Decimal
     active_sessions_count: int
+    active_session_users_count: int = 0
     kill_switch: dict[str, Any]
     trading_mode: str
 
@@ -145,8 +146,28 @@ class AdminUserListItemResponse(BaseModel):
     is_email_verified: bool
     created_at: datetime
     last_login_at: datetime | None
+    active_sessions_count: int = 0
     active_session: dict[str, Any] | None = None
     subscription: dict[str, Any] | None = None
+
+
+class ActiveSessionItemResponse(BaseModel):
+    session_id: uuid.UUID
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    role: str
+    ip_address: str | None = None
+    user_agent: str | None = None
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+
+
+class AdminActiveSessionsResponse(BaseModel):
+    total_active_session_users: int
+    total_active_sessions: int
+    items: list[ActiveSessionItemResponse]
 
 
 class AdminUserListResponse(BaseModel):

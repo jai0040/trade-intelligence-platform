@@ -12,6 +12,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession, joinedload
 
 from app.admin.schemas import (
+    ActiveSessionItemResponse,
+    AdminActiveSessionsResponse,
     AdminAssignSubscriptionRequest,
     AdminOverviewResponse,
     AdminPlanCreateRequest,
@@ -77,6 +79,21 @@ ADMIN_ONLY = require_roles("super_admin", "admin")
 SUPER_ADMIN_ONLY = require_roles("super_admin")
 
 
+def _enforce_admin_target_permission(auth: AuthContext, target: User) -> None:
+    """Super Admins can manage any account; Admins can only manage Subscriber accounts or themselves."""
+    if auth.role_code == "super_admin":
+        return
+    if auth.role_code == "admin":
+        target_role = target.role.code if target.role else ""
+        if target_role == "subscriber" or target.id == auth.user.id:
+            return
+    raise APIError(
+        status_code=403,
+        code="FORBIDDEN",
+        message="Admins can only perform actions on Subscriber accounts or their own account.",
+    )
+
+
 @router.get("/overview", response_model=AdminOverviewResponse)
 def admin_get_overview(
     request: Request,
@@ -86,13 +103,25 @@ def admin_get_overview(
 ) -> AdminOverviewResponse:
     """Platform KPIs: users, active/expired subs, MRR, active workers, kill-switch status."""
     settings = getattr(request.app.state, "settings", None) or get_settings()
+    now_utc = datetime.now(timezone.utc)
 
     total_users = int(db.execute(select(func.count(User.id))).scalar_one())
     active_users = int(db.execute(select(func.count(User.id)).where(User.is_active.is_(True))).scalar_one())
     inactive_users = total_users - active_users
 
     active_sessions_count = int(
-        db.execute(select(func.count(Session.id)).where(Session.status == "ACTIVE")).scalar_one()
+        db.execute(
+            select(func.count(Session.id)).where(
+                Session.status == "ACTIVE", Session.expires_at > now_utc
+            )
+        ).scalar_one()
+    )
+    active_session_users_count = int(
+        db.execute(
+            select(func.count(func.distinct(Session.user_id))).where(
+                Session.status == "ACTIVE", Session.expires_at > now_utc
+            )
+        ).scalar_one()
     )
 
     # Subscriptions & MRR calculation
@@ -124,8 +153,47 @@ def admin_get_overview(
         mrr_inr=mrr_inr.quantize(Decimal("0.01")),
         mrr_usd=mrr_usd.quantize(Decimal("0.01")),
         active_sessions_count=active_sessions_count,
+        active_session_users_count=active_session_users_count,
         kill_switch={"enabled": kill_switch_active, "source": "redis_db"},
         trading_mode=settings.trading_mode,
+    )
+
+
+@router.get("/sessions/active", response_model=AdminActiveSessionsResponse)
+def admin_list_active_sessions(
+    _auth: AuthContext = Depends(ADMIN_ONLY),
+    db: DbSession = Depends(get_db),
+) -> AdminActiveSessionsResponse:
+    """List all currently active non-expired user sessions and total unique active session users."""
+    now_utc = datetime.now(timezone.utc)
+    rows = list(
+        db.execute(
+            select(Session)
+            .options(joinedload(Session.user).joinedload(User.role))
+            .where(Session.status == "ACTIVE", Session.expires_at > now_utc)
+            .order_by(Session.last_seen_at.desc())
+        ).scalars().all()
+    )
+    unique_user_ids = {s.user_id for s in rows}
+    items = [
+        ActiveSessionItemResponse(
+            session_id=s.id,
+            user_id=s.user_id,
+            email=s.user.email if s.user else "",
+            full_name=s.user.full_name if s.user else "",
+            role=s.user.role.code if (s.user and s.user.role) else "subscriber",
+            ip_address=str(s.ip_address) if s.ip_address else None,
+            user_agent=s.user_agent,
+            created_at=s.created_at,
+            last_seen_at=s.last_seen_at,
+            expires_at=s.expires_at,
+        )
+        for s in rows
+    ]
+    return AdminActiveSessionsResponse(
+        total_active_session_users=len(unique_user_ids),
+        total_active_sessions=len(items),
+        items=items,
     )
 
 
@@ -156,12 +224,24 @@ def admin_list_users(
     paged = all_matching[offset : offset + limit]
 
     user_ids = [u.id for u in paged]
+    now_utc = datetime.now(timezone.utc)
     active_sessions = list(
         db.execute(
-            select(Session).where(Session.user_id.in_(user_ids), Session.status == "ACTIVE")
+            select(Session)
+            .where(
+                Session.user_id.in_(user_ids),
+                Session.status == "ACTIVE",
+                Session.expires_at > now_utc,
+            )
+            .order_by(Session.last_seen_at.desc())
         ).scalars().all()
     ) if user_ids else []
-    sess_by_user = {s.user_id: s for s in active_sessions}
+    sess_by_user: dict[uuid.UUID, Session] = {}
+    sess_counts: dict[uuid.UUID, int] = {}
+    for s in active_sessions:
+        sess_counts[s.user_id] = sess_counts.get(s.user_id, 0) + 1
+        if s.user_id not in sess_by_user:
+            sess_by_user[s.user_id] = s
 
     subs = list(
         db.execute(
@@ -174,7 +254,12 @@ def admin_list_users(
     sub_by_user = {s.user_id: s for s in subs}
 
     items = [
-        _serialize_admin_user_item(u, sess_by_user.get(u.id), sub_by_user.get(u.id))
+        _serialize_admin_user_item(
+            u,
+            sess_by_user.get(u.id),
+            sub_by_user.get(u.id),
+            active_sessions_count=sess_counts.get(u.id, 0),
+        )
         for u in paged
     ]
 
@@ -185,6 +270,8 @@ def _serialize_admin_user_item(
     u: User,
     sess: Session | None,
     sub: Subscription | None,
+    *,
+    active_sessions_count: int = 0,
 ) -> AdminUserListItemResponse:
     sess_dict = (
         {
@@ -219,6 +306,7 @@ def _serialize_admin_user_item(
         is_email_verified=u.is_email_verified,
         created_at=u.created_at,
         last_login_at=u.last_login_at,
+        active_sessions_count=active_sessions_count or (1 if sess else 0),
         active_session=sess_dict,
         subscription=sub_dict,
     )
@@ -354,17 +442,12 @@ def admin_update_user(
     if target is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
 
-    if target.role.code == "super_admin" and auth.role_code != "super_admin":
+    _enforce_admin_target_permission(auth, target)
+    if payload.role is not None and payload.role != target.role.code and auth.role_code != "super_admin":
         raise APIError(
             status_code=403,
             code="FORBIDDEN",
-            message="Only Super Admins can edit Super Admin accounts.",
-        )
-    if payload.role in {"admin", "super_admin"} and auth.role_code != "super_admin":
-        raise APIError(
-            status_code=403,
-            code="FORBIDDEN",
-            message="Only Super Admins can assign Admin or Super Admin roles.",
+            message="Only Super Admins can change user roles.",
         )
 
     changed_fields: list[str] = []
@@ -467,6 +550,7 @@ def admin_assign_user_subscription(
     ).scalar_one_or_none()
     if target is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+    _enforce_admin_target_permission(auth, target)
 
     sub = _grant_subscription_plan(
         db,
@@ -572,6 +656,13 @@ def admin_revoke_user_session(
     ws_manager: WebSocketManager | None = Depends(get_ws_manager),
 ) -> AdminRevokeSessionResponse:
     """Immediately revoke a user's active session via DB + Redis + WebSocket (audited)."""
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
+    if target is None:
+        raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+    _enforce_admin_target_permission(auth, target)
+
     reason = payload.reason if payload else "Session revoked by administrator"
     count = revoke_user_sessions(
         db,
@@ -614,9 +705,12 @@ def admin_update_user_status(
             message="Administrators cannot deactivate their own account.",
         )
 
-    target = db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+    target = db.execute(
+        select(User).options(joinedload(User.role)).where(User.id == user_id)
+    ).scalar_one_or_none()
     if target is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
+    _enforce_admin_target_permission(auth, target)
 
     target.is_active = payload.is_active
     record_audit_event(
@@ -667,12 +761,7 @@ def admin_get_user_recovery_password(
     if target is None:
         raise APIError(status_code=404, code="NOT_FOUND", message="User not found.")
 
-    if target.role.code == "super_admin" and auth.role_code != "super_admin":
-        raise APIError(
-            status_code=403,
-            code="FORBIDDEN",
-            message="Only Super Admins can view Super Admin account credentials.",
-        )
+    _enforce_admin_target_permission(auth, target)
 
     recovered = read_user_recovery_password(db, user_id=target.id, settings=settings)
     record_audit_event(
