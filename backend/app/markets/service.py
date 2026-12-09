@@ -54,9 +54,35 @@ _SHARED_CACHE_LOCK = threading.Lock()
 _STATUS_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
 _INDICES_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
 _BARS_RESPONSE_CACHE: dict[Any, tuple[float, Any]] = {}
+_PRO_ANALYTICS_CACHE: dict[Any, tuple[float, Any]] = {}
 _CALENDAR_OVERRIDES_CACHE: dict[Any, tuple[float, list[CalendarOverride]]] = {}
 _INFLIGHT_EVENTS: dict[Any, tuple[threading.Event, list[Any]]] = {}
 _SHARED_WORK_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mkt-svc")
+_PRIORITY_CHART_LOCK = threading.Lock()
+_PRIORITY_CHART_INFLIGHT = 0
+
+
+def _enter_priority_chart() -> None:
+    global _PRIORITY_CHART_INFLIGHT
+    with _PRIORITY_CHART_LOCK:
+        _PRIORITY_CHART_INFLIGHT += 1
+
+
+def _exit_priority_chart() -> None:
+    global _PRIORITY_CHART_INFLIGHT
+    with _PRIORITY_CHART_LOCK:
+        _PRIORITY_CHART_INFLIGHT = max(0, _PRIORITY_CHART_INFLIGHT - 1)
+
+
+def _yield_if_chart_active(max_wait_sec: float = 8.0) -> None:
+    waited = 0.0
+    while waited < max_wait_sec:
+        with _PRIORITY_CHART_LOCK:
+            active = _PRIORITY_CHART_INFLIGHT > 0
+        if not active:
+            return
+        time.sleep(0.25)
+        waited += 0.25
 
 
 def _single_flight_cached(
@@ -820,6 +846,7 @@ def fetch_instrument_bars(
         )
         start_utc = now - timedelta(days=lookback_days)
         t0 = time.perf_counter()
+        _enter_priority_chart()
         try:
             raw_bars = provider.get_bars(target, timeframe, start_utc, now)
             quotes = provider.get_quotes([target], as_of_utc=now)
@@ -837,6 +864,8 @@ def fetch_instrument_bars(
                 message="Market data provider is currently unavailable. Data Unavailable.",
                 details={"provider": provider.provider_code},
             ) from exc
+        finally:
+            _exit_priority_chart()
 
         ordered_bars = sorted(raw_bars, key=lambda b: b.bar_start_utc)
         chart_bars = [
@@ -1461,6 +1490,7 @@ def _schedule_ob_bars_warmup(
                     existing = _ORDER_BLOCK_BARS_CACHE.get(bars_cache_key)
                 if existing and (ts_now - existing[0]) < 300.0 and existing[1]:
                     continue
+                _yield_if_chart_active()
                 try:
                     bars = provider.get_bars(inst, timeframe, start_utc, now)
                 except ProviderUnavailableError:
@@ -1469,6 +1499,7 @@ def _schedule_ob_bars_warmup(
                 if ordered:
                     with _ORDER_BLOCK_LOCK:
                         _ORDER_BLOCK_BARS_CACHE[bars_cache_key] = (time.time(), ordered)
+                time.sleep(0.15)
         finally:
             with _ORDER_BLOCK_LOCK:
                 _ORDER_BLOCK_WARMING_KEYS.discard(warm_key)
@@ -2123,38 +2154,55 @@ def fetch_instrument_pro_analytics(
     from domain.models import QuoteSnapshot
     from signal_engine.ai_quant_engine import compute_pro_desk_analytics
 
-    bar_limit = 260 if timeframe == "1d" else 320
-    bars_payload = fetch_instrument_bars(
-        instrument_id,
-        timeframe=timeframe,
-        limit=bar_limit,
-        providers=providers,
-        monitor=monitor,
-        settings=settings,
-    )
-    now = datetime.now(timezone.utc)
-    domain_bars = _bars_dicts_to_domain(instrument_id, timeframe, bars_payload["bars"], now)
+    target, provider = _resolve_target_instrument(instrument_id, providers)
+    adapter = get_market_adapter(target.market_code)
+    live_now = datetime.now(timezone.utc)
+    is_open = _is_target_market_open(adapter, target.exchange_code, live_now)
+    ttl = 120.0 if timeframe == "1d" else (8.0 if (is_open and timeframe == "1m") else (12.0 if is_open else 60.0))
 
-    lq = bars_payload.get("live_quote")
-    quote_obj: QuoteSnapshot | None = None
-    if isinstance(lq, dict) and Decimal(str(lq.get("last_price") or 0)) > Decimal("0"):
-        quote_obj = QuoteSnapshot(
-            instrument_id=bars_payload["instrument"]["instrument_id"],
-            last_price=Decimal(str(lq["last_price"])),
-            prev_close=Decimal(str(lq.get("prev_close") or lq["last_price"])),
-            volume=int(lq.get("volume") or 0),
-            quote_timestamp_utc=lq.get("quote_timestamp_utc") or now,
-            fetched_at_utc=now,
-            source_provider=bars_payload["source_provider"],
-            is_delayed=bool(bars_payload["data_freshness"].get("is_stale")),
-            delay_seconds=int(bars_payload["data_freshness"].get("delay_seconds") or 0),
+    def _compute() -> dict[str, Any]:
+        bar_limit = 260 if timeframe == "1d" else 320
+        bars_payload = fetch_instrument_bars(
+            target.instrument_id,
+            timeframe=timeframe,
+            limit=bar_limit,
+            providers=providers,
+            monitor=monitor,
+            settings=settings,
         )
+        now = datetime.now(timezone.utc)
+        domain_bars = _bars_dicts_to_domain(target.instrument_id, timeframe, bars_payload["bars"], now)
 
-    analytics = compute_pro_desk_analytics(bars=domain_bars, quote=quote_obj)
-    return {
-        **bars_payload,
-        "pro_analytics": analytics,
-    }
+        lq = bars_payload.get("live_quote")
+        quote_obj: QuoteSnapshot | None = None
+        if isinstance(lq, dict) and Decimal(str(lq.get("last_price") or 0)) > Decimal("0"):
+            quote_obj = QuoteSnapshot(
+                instrument_id=bars_payload["instrument"]["instrument_id"],
+                last_price=Decimal(str(lq["last_price"])),
+                prev_close=Decimal(str(lq.get("prev_close") or lq["last_price"])),
+                volume=int(lq.get("volume") or 0),
+                quote_timestamp_utc=lq.get("quote_timestamp_utc") or now,
+                fetched_at_utc=now,
+                source_provider=bars_payload["source_provider"],
+                is_delayed=bool(bars_payload["data_freshness"].get("is_stale")),
+                delay_seconds=int(bars_payload["data_freshness"].get("delay_seconds") or 0),
+            )
+
+        analytics = compute_pro_desk_analytics(bars=domain_bars, quote=quote_obj)
+        return {
+            **bars_payload,
+            "pro_analytics": analytics,
+        }
+
+    cache_key = ("pro_analytics", provider.provider_code, id(provider), target.instrument_id, timeframe)
+    return _single_flight_cached(
+        _PRO_ANALYTICS_CACHE,
+        cache_key,
+        ttl_sec=ttl,
+        stale_ttl_sec=240.0,
+        background_refresh=True,
+        compute_fn=_compute,
+    )
 
 
 def run_instrument_backtest(

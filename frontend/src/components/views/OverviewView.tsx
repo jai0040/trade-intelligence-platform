@@ -19,6 +19,7 @@ import type {
   TradingSignalItem,
 } from "@/lib/api";
 import type { MarketScope } from "@/components/layout/AppShell";
+import { formatSignalExitText } from "@/lib/tradeLevels";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 
@@ -252,6 +253,7 @@ export function OverviewView({
                 <th className="px-4 py-2.5 text-right">Entry</th>
                 <th className="px-4 py-2.5 text-right">Stop-Loss</th>
                 <th className="px-4 py-2.5 text-right">Target</th>
+                <th className="px-4 py-2.5 text-left">Exit Plan</th>
                 <th className="px-4 py-2.5 text-right">R:R</th>
                 <th className="px-4 py-2.5 text-right">Quality</th>
                 <th className="px-4 py-2.5">Status</th>
@@ -316,6 +318,9 @@ export function OverviewView({
                   <td className="px-4 py-3 text-right text-emerald-400">
                     {formatCurrencyPrice(sig.target_price, sig.currency)}
                   </td>
+                  <td className="px-4 py-3 text-left text-[11px] text-amber-300/90 whitespace-nowrap">
+                    {formatSignalExitText(sig)}
+                  </td>
                   <td className="px-4 py-3 text-right">{sig.risk_reward_ratio}R</td>
                   <td className="px-4 py-3 text-right font-semibold text-accent">
                     {sig.confidence_score}
@@ -329,7 +334,7 @@ export function OverviewView({
               ))}
               {scopedSignals.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-8 text-center font-sans text-muted-foreground">
+                  <td colSpan={11} className="px-4 py-8 text-center font-sans text-muted-foreground">
                     No active risk-validated signals in this market scope yet.
                   </td>
                 </tr>

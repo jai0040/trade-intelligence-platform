@@ -24,6 +24,7 @@ import {
 } from "@/lib/api";
 import type { MarketScope } from "@/components/layout/AppShell";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
+import { deriveScannerTradeLevels } from "@/lib/tradeLevels";
 
 const CandlestickSignalChart = dynamic(
   () => import("@/components/charts/CandlestickSignalChart").then((m) => m.CandlestickSignalChart),
@@ -336,6 +337,7 @@ export function MarketOverviewView({
               </div>
             ) : (
               <CandlestickSignalChart
+                key={`mkt-idx-${activeIndex.instrument_id}-${timeframe}`}
                 bars={indexBars}
                 symbolKey={activeIndex.instrument_id}
                 timeframe={timeframe}
@@ -377,6 +379,8 @@ export function MarketOverviewView({
                     <th className="px-3 py-2">Symbol</th>
                     <th className="px-3 py-2">Setup</th>
                     <th className="px-3 py-2 text-right">LTP</th>
+                    <th className="px-3 py-2 text-right">Entry / SL</th>
+                    <th className="px-3 py-2 text-right">TG / Exit</th>
                     <th className="px-3 py-2 text-right">RSI (14)</th>
                     <th className="px-3 py-2 text-right">Vol Ratio</th>
                     <th className="px-3 py-2">Bias</th>
@@ -385,6 +389,7 @@ export function MarketOverviewView({
                 <tbody className="divide-y divide-border">
                   {volumeLeaders.map((hit) => {
                     const matchedSig = signalByInstrument.get(hit.instrument_id);
+                    const levels = deriveScannerTradeLevels(hit, matchedSig);
                     return (
                       <tr
                         key={`${hit.instrument_id}-${hit.mode}`}
@@ -400,6 +405,28 @@ export function MarketOverviewView({
                         <td className="px-3 py-2.5 text-muted-foreground">{hit.setup_type}</td>
                         <td className="px-3 py-2.5 text-right">
                           {formatCurrencyPrice(hit.last_price, hit.currency)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-[11px]">
+                          {levels ? (
+                            <>
+                              <div className="text-sky-400">E: {formatCurrencyPrice(levels.entry, hit.currency)}</div>
+                              <div className="text-red-400">SL: {formatCurrencyPrice(levels.sl, hit.currency)}</div>
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-[11px]">
+                          {levels ? (
+                            <>
+                              <div className="text-emerald-400">TG: {formatCurrencyPrice(levels.target, hit.currency)}</div>
+                              <div className="text-[10px] text-amber-300/90 truncate max-w-[120px] ml-auto" title={levels.exitLabel}>
+                                {levels.exitLabel}
+                              </div>
+                            </>
+                          ) : (
+                            "—"
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-right">{hit.rsi_14}</td>
                         <td className="px-3 py-2.5 text-right font-bold text-amber-400">
@@ -486,6 +513,7 @@ export function MarketOverviewView({
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 font-mono tabular-nums">
           {scopedHits.map((hit) => {
             const matchedSig = signalByInstrument.get(hit.instrument_id);
+            const levels = deriveScannerTradeLevels(hit, matchedSig);
             const isBuy = hit.signal_bias === "BUY";
             const isSell = hit.signal_bias === "SELL";
             return (
@@ -520,6 +548,18 @@ export function MarketOverviewView({
                   <span>RSI {hit.rsi_14}</span>
                   <span>Vol {hit.volume_ratio}x</span>
                 </div>
+                {levels && (
+                  <div className="pt-1 border-t border-border/50 text-[9.5px] space-y-0.5">
+                    <div className="flex justify-between">
+                      <span className="text-sky-400">E {formatCurrencyPrice(levels.entry, hit.currency)}</span>
+                      <span className="text-red-400">SL {formatCurrencyPrice(levels.sl, hit.currency)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-emerald-400">TG {formatCurrencyPrice(levels.target, hit.currency)}</span>
+                      <span className="text-amber-300/90">{levels.rr}R Exit</span>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

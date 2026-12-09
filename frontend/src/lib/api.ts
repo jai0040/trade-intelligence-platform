@@ -485,10 +485,12 @@ export const fetchInstrumentCatalog = (
 export const fetchInstrumentBars = (
   instrumentId: string,
   timeframe: ChartTimeframe = "5m",
-  limit = 180
+  limit = 180,
+  signal?: AbortSignal
 ) =>
   apiFetch<InstrumentBarsResponse>(
-    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/bars?timeframe=${timeframe}&limit=${limit}`
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/bars?timeframe=${timeframe}&limit=${limit}`,
+    signal ? { signal } : undefined
   );
 
 export interface InstrumentPerformanceMetrics {
@@ -1526,10 +1528,12 @@ export interface InstrumentBacktestResponse {
 
 export const fetchInstrumentProAnalytics = (
   instrumentId: string,
-  timeframe: ChartTimeframe = "5m"
+  timeframe: ChartTimeframe = "5m",
+  signal?: AbortSignal
 ) =>
   apiFetch<InstrumentProAnalyticsResponse>(
-    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/pro-analytics?timeframe=${timeframe}`
+    `/api/v1/instruments/${encodeURIComponent(instrumentId)}/pro-analytics?timeframe=${timeframe}`,
+    signal ? { signal } : undefined
   );
 
 export const runInstrumentBacktest = (

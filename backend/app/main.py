@@ -93,6 +93,15 @@ def create_app(
             redis_client if redis_client is not None else build_redis_client(cfg.redis_url)
         )
 
+        if cfg.app_env != "test":
+            try:
+                from app.subscriptions.service import sync_default_plans
+
+                with app.state.db_session_factory() as init_db:
+                    sync_default_plans(init_db)
+            except Exception as exc:
+                logger.warning("Default subscription plans sync skipped: %s", exc)
+
         logger.info(
             "Backend starting",
             extra={
@@ -110,6 +119,7 @@ def create_app(
                 try:
                     from app.markets.service import (
                         build_all_market_statuses,
+                        fetch_instrument_pro_analytics,
                         fetch_market_indices,
                         fetch_market_order_blocks,
                     )
@@ -131,6 +141,29 @@ def create_app(
                         monitor=app.state.provider_health_monitor,
                         settings=cfg,
                     )
+                    # Warm flagship chart & Pro Desk instruments first so NIFTY / BANKNIFTY / GOLD / XAUUSD open instantly
+                    for flagship_id in (
+                        "in_mcx_gold",
+                        "in_nifty50",
+                        "in_nfo_nifty",
+                        "in_nfo_banknifty",
+                        "in_global_xauusd",
+                        "in_mcx_crudeoil",
+                        "in_reliance",
+                        "in_tcs",
+                    ):
+                        if stop_bg_event.is_set():
+                            break
+                        try:
+                            fetch_instrument_pro_analytics(
+                                flagship_id,
+                                timeframe="5m",
+                                providers=app.state.market_providers,
+                                monitor=app.state.provider_health_monitor,
+                                settings=cfg,
+                            )
+                        except Exception:
+                            pass
                     fetch_market_order_blocks(
                         MarketCode.IN,
                         timeframe="5m",

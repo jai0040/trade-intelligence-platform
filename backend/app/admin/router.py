@@ -59,6 +59,7 @@ from app.signals.schemas import (
     ManualWorkflowTriggerRequest,
 )
 from app.signals.service import SignalsEngineHub, read_kill_switch, update_kill_switch
+from app.subscriptions.service import _ensure_utc
 from database.models.billing import Payment, Subscription, SubscriptionPlan
 from database.models.identity import AuditLog, PasswordResetToken, Role, Session, User
 from database.models.signals import SystemSetting
@@ -124,24 +125,68 @@ def admin_get_overview(
         ).scalar_one()
     )
 
-    # Subscriptions & MRR calculation
+    # Subscriptions & MRR calculation:
+    # - Deduplicate to each user's single latest subscription (avoid summing historical plan upgrades)
+    # - Include only subscriber accounts (Admin / Super Admin roles do not generate subscription MRR)
+    # - Verify account is active, not cancelled/expired, and normalize annual plans to monthly MRR
+    all_users = list(db.execute(select(User).options(joinedload(User.role))).scalars().all())
+    user_by_id = {u.id: u for u in all_users}
+
     all_subs = list(
         db.execute(
-            select(Subscription).options(joinedload(Subscription.plan))
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .order_by(Subscription.updated_at.asc(), Subscription.created_at.asc())
         ).scalars().all()
     )
+    latest_sub_by_user: dict[uuid.UUID, Subscription] = {}
+    for s in all_subs:
+        latest_sub_by_user[s.user_id] = s
+
     subs_by_status: dict[str, int] = {}
     mrr_inr = Decimal("0.00")
     mrr_usd = Decimal("0.00")
 
-    for s in all_subs:
-        st = (s.status or "none").lower()
-        subs_by_status[st] = subs_by_status.get(st, 0) + 1
-        if st in {"active", "trialing"} and s.plan:
-            if s.plan.currency == "INR":
-                mrr_inr += s.plan.price_amount
+    for uid, s in latest_sub_by_user.items():
+        u = user_by_id.get(uid)
+        if u is None:
+            continue
+        role_code = u.role.code if u.role else "subscriber"
+        if role_code != "subscriber":
+            continue
+
+        raw_status = (s.status or "none").lower()
+        period_end = _ensure_utc(s.current_period_end)
+        grace_until = _ensure_utc(s.grace_until)
+
+        if raw_status in {"active", "trialing"} and period_end is not None and period_end <= now_utc:
+            if grace_until is not None and grace_until > now_utc:
+                eff_status = "past_due"
             else:
-                mrr_usd += s.plan.price_amount
+                eff_status = "expired"
+        elif raw_status == "past_due" and (grace_until is None or grace_until <= now_utc):
+            eff_status = "expired"
+        else:
+            eff_status = raw_status
+
+        subs_by_status[eff_status] = subs_by_status.get(eff_status, 0) + 1
+
+        if (
+            u.is_active
+            and eff_status in {"active", "trialing"}
+            and not s.cancel_at_period_end
+            and s.plan is not None
+        ):
+            interval = (s.plan.billing_interval or "monthly").lower()
+            monthly_amount = (
+                s.plan.price_amount / Decimal("12")
+                if interval in {"annual", "yearly"}
+                else s.plan.price_amount
+            )
+            if (s.plan.currency or "INR").upper() == "INR":
+                mrr_inr += monthly_amount
+            else:
+                mrr_usd += monthly_amount
 
     kill_switch_active = read_kill_switch(db, redis_client)
 
@@ -336,6 +381,16 @@ def _grant_subscription_plan(
     now = datetime.now(timezone.utc)
     period_end = now + timedelta(days=duration_days)
     grace_until = period_end + timedelta(days=plan.grace_period_days)
+
+    # Mark any earlier non-terminal subscriptions for this user as superseded/expired
+    db.execute(
+        update(Subscription)
+        .where(
+            Subscription.user_id == user.id,
+            Subscription.status.in_(["active", "trialing", "past_due", "pending"]),
+        )
+        .values(status="expired", current_period_end=now, updated_at=now)
+    )
 
     sub = Subscription(
         user_id=user.id,

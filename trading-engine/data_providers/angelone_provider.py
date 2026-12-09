@@ -1545,7 +1545,15 @@ class AngelOneSmartAPIProvider(MarketDataProvider):
         )
         fetch_start_utc = min(start_utc, end_utc - timedelta(days=default_lookback_days))
         cache_key = (instrument.instrument_id, timeframe)
-        cache_ttl = 300.0 if timeframe == "1d" else (10.0 if timeframe == "1m" else 30.0)
+        cache_ttl = (
+            600.0
+            if timeframe == "1d"
+            else (
+                20.0
+                if timeframe == "1m"
+                else (90.0 if timeframe in {"5m", "10m", "15m"} else 180.0)
+            )
+        )
 
         with self._bars_lock:
             cached_entry = self._bars_cache.get(cache_key)

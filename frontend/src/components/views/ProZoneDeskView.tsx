@@ -30,6 +30,8 @@ import {
   type InstrumentSummary,
 } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
+import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
+import { deriveChartTradeLevels } from "@/lib/tradeLevels";
 import type { ProLayerConfig } from "@/components/charts/CandlestickSignalChart";
 
 const CandlestickSignalChart = dynamic(
@@ -136,10 +138,15 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
   const [segment, setSegment] = useState<DeskSegment>("ALL");
   const [segmentCatalog, setSegmentCatalog] = useState<InstrumentSummary[]>([]);
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("5m");
-  const [data, setData] = useState<InstrumentProAnalyticsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCacheKey = `pro-analytics:${selectedId}:${timeframe}`;
+  const [data, setData] = useState<InstrumentProAnalyticsResponse | null>(() => {
+    const c = getSwrCached<InstrumentProAnalyticsResponse>(initialCacheKey);
+    return c && c.instrument.instrument_id === selectedId ? c : null;
+  });
+  const [loading, setLoading] = useState(() => !getSwrCached<InstrumentProAnalyticsResponse>(initialCacheKey));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   // Search box with Up/Down keyboard nav
   const [query, setQuery] = useState("");
@@ -171,20 +178,55 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
   const [btError, setBtError] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(
-    async (isInitial: boolean) => {
-      if (isInitial) setLoading(true);
-      else setRefreshing(true);
+    async (isInitial: boolean, targetId = selectedId, targetTf = timeframe) => {
+      const seq = ++requestSeqRef.current;
+      const cacheKey = `pro-analytics:${targetId}:${targetTf}`;
+      const cached = getSwrCached<InstrumentProAnalyticsResponse>(cacheKey);
+      const hasValidCache = Boolean(cached && cached.instrument.instrument_id === targetId);
+
+      if (isInitial) {
+        if (hasValidCache && cached) {
+          setData(cached);
+          setLoading(false);
+          setError(null);
+          if (isSwrFresh(cacheKey, 8_000)) {
+            return;
+          }
+        } else {
+          // Immediately clear previous symbol's bars & header so stale price/candles never display
+          setData(null);
+          setLoading(true);
+          setError(null);
+        }
+      }
+
+      if (!isInitial || hasValidCache) {
+        setRefreshing(true);
+      }
+
       try {
-        const res = await fetchInstrumentProAnalytics(selectedId, timeframe);
+        const res = await fetchSwrDeduped(
+          cacheKey,
+          () => fetchInstrumentProAnalytics(targetId, targetTf),
+          isInitial ? 8_000 : 0
+        );
+        if (seq !== requestSeqRef.current || res.instrument.instrument_id !== targetId) {
+          return;
+        }
         setData(res);
         setError(null);
       } catch (err: unknown) {
-        if (isInitial) {
+        if (seq !== requestSeqRef.current) {
+          return;
+        }
+        if (isInitial && !hasValidCache) {
           setError(err instanceof Error ? err.message : "Failed to load Pro Desk analytics");
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [selectedId, timeframe]
@@ -192,12 +234,44 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
 
   useEffect(() => {
     setBtResult(null);
-    void loadAnalytics(true);
+    void loadAnalytics(true, selectedId, timeframe);
     const timer = setInterval(() => {
-      void loadAnalytics(false);
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadAnalytics(false, selectedId, timeframe);
     }, 6000);
-    return () => clearInterval(timer);
-  }, [loadAnalytics]);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [loadAnalytics, selectedId, timeframe]);
+
+  // Background pre-warm flagship segment pills sequentially so switching NIFTY <-> BANKNIFTY <-> GOLD is 0ms
+  useEffect(() => {
+    const picks = DESK_PICKS_BY_SEGMENT[segment] ?? [];
+    const others = picks.filter((p) => p.id !== selectedId).slice(0, 7);
+    if (others.length === 0) return;
+    let cancelled = false;
+    const warmTimer = window.setTimeout(async () => {
+      for (const pick of others) {
+        if (cancelled) break;
+        const cKey = `pro-analytics:${pick.id}:${timeframe}`;
+        if (isSwrFresh(cKey, 20_000)) continue;
+        try {
+          await fetchSwrDeduped(
+            cKey,
+            () => fetchInstrumentProAnalytics(pick.id, timeframe),
+            20_000
+          );
+        } catch {
+          // Ignore prefetch failure
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+    }, 900);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(warmTimer);
+    };
+  }, [segment, timeframe, selectedId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -271,10 +345,23 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const pa = data?.pro_analytics;
-  const inst = data?.instrument;
-  const lq = data?.live_quote;
+  const isMatchedData = data?.instrument?.instrument_id === selectedId ? data : null;
+  const pa = isMatchedData?.pro_analytics;
+  const inst = isMatchedData?.instrument;
+  const lq = isMatchedData?.live_quote;
   const currency = inst?.currency === "USD" ? "USD" : "INR";
+
+  const deskLevels = useMemo(() => {
+    if (!isMatchedData || !inst) return null;
+    const lp = Number(lq?.last_price ?? pa?.live_price ?? 0);
+    return deriveChartTradeLevels({
+      bars: isMatchedData.bars,
+      livePrice: Number.isFinite(lp) && lp > 0 ? lp : null,
+      currency: inst.currency === "USD" ? "USD" : "INR",
+      proEnsemble: pa?.ensemble ?? null,
+      trendLabel: pa?.regime?.trend_direction ?? null,
+    });
+  }, [isMatchedData, inst, lq?.last_price, pa]);
 
   // Equity curve SVG path for Backtester
   const eqSvgPath = useMemo(() => {
@@ -557,48 +644,83 @@ export function ProZoneDeskView({ marketScope }: ProZoneDeskViewProps) {
         {/* Left 9 cols: Interactive Pro Chart */}
         <div className="xl:col-span-9 space-y-2">
           {inst && lq && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-card text-xs font-mono">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="font-bold text-sm text-foreground">{inst.canonical_code}</span>
-                <span className="text-muted-foreground font-sans">{inst.company_name}</span>
-                <span className="text-base font-bold text-accent">
-                  {formatCurrencyPrice(lq.last_price, currency)}
-                </span>
-                <span className={Number(lq.change_pct) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400 font-semibold"}>
-                  {Number(lq.change_pct) >= 0 ? "+" : ""}
-                  {lq.change_pct}%
-                </span>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-card text-xs font-mono">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="font-bold text-sm text-foreground">{inst.canonical_code}</span>
+                  <span className="text-muted-foreground font-sans">{inst.company_name}</span>
+                  <span className="text-base font-bold text-accent">
+                    {formatCurrencyPrice(lq.last_price, currency)}
+                  </span>
+                  <span className={Number(lq.change_pct) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400 font-semibold"}>
+                    {Number(lq.change_pct) >= 0 ? "+" : ""}
+                    {lq.change_pct}%
+                  </span>
+                </div>
+                {pa?.vwap && (
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="text-muted-foreground">
+                      VWAP: <strong className="text-foreground">{formatCurrencyPrice(pa.vwap, currency)}</strong>
+                    </span>
+                    <span className={pa.session_cum_delta >= 0 ? "text-emerald-400 font-semibold" : "text-red-400 font-semibold"}>
+                      Cum Δ: {pa.session_cum_delta >= 0 ? "+" : ""}
+                      {Math.round(pa.session_cum_delta).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                )}
               </div>
-              {pa?.vwap && (
-                <div className="flex items-center gap-3 text-[11px]">
-                  <span className="text-muted-foreground">
-                    VWAP: <strong className="text-foreground">{formatCurrencyPrice(pa.vwap, currency)}</strong>
-                  </span>
-                  <span className={pa.session_cum_delta >= 0 ? "text-emerald-400 font-semibold" : "text-red-400 font-semibold"}>
-                    Cum Δ: {pa.session_cum_delta >= 0 ? "+" : ""}
-                    {Math.round(pa.session_cum_delta).toLocaleString("en-IN")}
-                  </span>
+
+              {deskLevels && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono tabular-nums">
+                  <div className="rounded-lg border border-sky-500/25 bg-card px-3 py-2 flex items-center justify-between">
+                    <span className="text-[10px] text-muted-foreground">ENTRY ({deskLevels.side})</span>
+                    <span className="font-bold text-sky-400">
+                      {formatCurrencyPrice(deskLevels.entry, currency)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-red-500/25 bg-card px-3 py-2 flex items-center justify-between">
+                    <span className="text-[10px] text-muted-foreground">SL</span>
+                    <span className="font-bold text-red-400">
+                      {formatCurrencyPrice(deskLevels.sl, currency)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-emerald-500/25 bg-card px-3 py-2 flex items-center justify-between">
+                    <span className="text-[10px] text-muted-foreground">TG ({deskLevels.rr}R)</span>
+                    <span className="font-bold text-emerald-400">
+                      {formatCurrencyPrice(deskLevels.target, currency)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-amber-500/25 bg-card px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-muted-foreground shrink-0">EXIT</span>
+                    <span className="font-semibold text-[11px] text-amber-300 truncate" title={deskLevels.exitLabel}>
+                      {deskLevels.exitLabel}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {loading && !data ? (
+          {loading || !isMatchedData ? (
             <div className="h-[580px] rounded-xl border border-border bg-card flex items-center justify-center text-xs text-muted-foreground animate-pulse">
-              Loading live candles, Institutional footprints &amp; AI Regime analytics...
+              Loading live candles, Institutional footprints &amp; AI Regime analytics for {selectedId.replace(/^in_(?:nfo_|mcx_|global_)?/i, "").toUpperCase()}...
             </div>
-          ) : data ? (
+          ) : (
             <CandlestickSignalChart
-              bars={data.bars}
-              symbolKey={`pro-${selectedId}`}
+              key={`pro-${isMatchedData.instrument.instrument_id}-${timeframe}`}
+              bars={isMatchedData.bars}
+              symbolKey={`pro-${isMatchedData.instrument.instrument_id}`}
               timeframe={timeframe}
+              entryPrice={layers.cleanMode ? undefined : deskLevels?.entry}
+              stopLoss={layers.cleanMode ? undefined : deskLevels?.sl}
+              targetPrice={layers.cleanMode ? undefined : deskLevels?.target}
               currency={currency}
               height={600}
               isLive={true}
               proAnalytics={pa}
               layerOverrides={layers}
             />
-          ) : null}
+          )}
         </div>
 
         {/* Right 3 cols: Pro Inspector & Strategy Backtest Lab */}

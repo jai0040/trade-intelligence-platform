@@ -19,6 +19,7 @@ import {
   type PerformanceSummary,
   type TradingSignalItem,
 } from "@/lib/api";
+import { formatSignalExitText } from "@/lib/tradeLevels";
 import { cn, formatCurrencyPrice, formatUtcTimestamp } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { fetchSwrDeduped, getSwrCached } from "@/lib/swrCache";
@@ -234,6 +235,7 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
                 <th className="px-4 py-2.5 text-right">Entry</th>
                 <th className="px-4 py-2.5 text-right">Target</th>
                 <th className="px-4 py-2.5 text-right">Stop</th>
+                <th className="px-4 py-2.5 text-left">Exit Plan</th>
                 <th className="px-4 py-2.5 text-right">Planned R:R</th>
                 <th className="px-4 py-2.5">Status</th>
               </tr>
@@ -271,6 +273,9 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
                   <td className="px-4 py-3 text-right text-red-400">
                     {formatCurrencyPrice(sig.stop_loss, sig.currency)}
                   </td>
+                  <td className="px-4 py-3 text-left text-[11px] text-amber-300/90 whitespace-nowrap">
+                    {formatSignalExitText(sig)}
+                  </td>
                   <td className="px-4 py-3 text-right font-semibold">{sig.risk_reward_ratio}R</td>
                   <td className="px-4 py-3">
                     <span className="px-2 py-0.5 rounded bg-muted text-[11px]">
@@ -281,7 +286,7 @@ export function PerformanceView({ marketScope }: PerformanceViewProps) {
               ))}
               {signals.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground font-sans">
+                  <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground font-sans">
                     No signals found for this market scope.
                   </td>
                 </tr>

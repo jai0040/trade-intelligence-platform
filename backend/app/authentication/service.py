@@ -443,18 +443,18 @@ def validate_session_token(
     user = session.user
     now = _utc_now()
 
-    if session.status == "SUPERSEDED" or session.session_version < user.session_version:
-        raise APIError(
-            status_code=401,
-            code="SESSION_SUPERSEDED",
-            message="Your account was signed in from another device or browser.",
-        )
-
     if session.status == "REVOKED":
         raise APIError(
             status_code=401,
             code="SESSION_REVOKED",
             message="This session has been revoked. Please sign in again.",
+        )
+
+    if session.status == "SUPERSEDED" or session.session_version < user.session_version:
+        raise APIError(
+            status_code=401,
+            code="SESSION_SUPERSEDED",
+            message="Your account was signed in from another device or browser.",
         )
 
     if session.status != "ACTIVE" or _as_utc(session.expires_at) <= now:

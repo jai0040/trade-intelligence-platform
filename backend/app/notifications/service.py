@@ -195,7 +195,7 @@ def sync_signal_notifications_for_user(
                 "market_code": mkt,
             },
             market_code=mkt,
-            respect_preferences=False,
+            respect_preferences=True,
             ws_manager=ws_manager,
             commit=False,
         )
@@ -408,7 +408,7 @@ def evaluate_user_alerts(
                 "threshold": str(alert.threshold_value),
                 "rule_type": alert.rule_type,
             },
-            respect_preferences=False,
+            respect_preferences=True,
             ws_manager=ws_manager,
             commit=False,
         )

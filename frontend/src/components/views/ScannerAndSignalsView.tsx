@@ -5,6 +5,7 @@ import { Filter, Search, X } from "lucide-react";
 import type { MarketScope } from "@/components/layout/AppShell";
 import type { ScannerHit, TradingSignalItem } from "@/lib/api";
 import { cn, formatCurrencyPrice } from "@/lib/utils";
+import { deriveScannerTradeLevels, formatSignalExitText } from "@/lib/tradeLevels";
 import { MoneyWellMultiSelect, MoneyWellSelect } from "@/components/ui/MoneyWellSelect";
 
 const STRATEGY_PRESETS: Array<{ value: string; label: string; matchers: string[] }> = [
@@ -140,6 +141,14 @@ export function ScannerAndSignalsView({
       return true;
     });
   }, [scannerHits, marketScope, sideFilter, selectedStrategies, emaScreenerOnly, search]);
+
+  const signalByInstrument = useMemo(() => {
+    const map = new Map<string, TradingSignalItem>();
+    for (const s of signals) {
+      if (!map.has(s.instrument_id)) map.set(s.instrument_id, s);
+    }
+    return map;
+  }, [signals]);
 
   const totalItems = mode === "scanner" ? filteredHits.length : filteredSignals.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -282,6 +291,8 @@ export function ScannerAndSignalsView({
                   <th className="px-4 py-2.5">Bias</th>
                   <th className="px-4 py-2.5">Rule / EMA Align</th>
                   <th className="px-4 py-2.5 text-right">Last Price</th>
+                  <th className="px-4 py-2.5 text-right">Entry / SL</th>
+                  <th className="px-4 py-2.5 text-right">Target / Exit</th>
                   <th className="px-4 py-2.5 text-right">EMA 10 / 20</th>
                   <th className="px-4 py-2.5 text-right">EMA 50 / 200</th>
                   <th className="px-4 py-2.5 text-right">% 200 EMA</th>
@@ -293,7 +304,9 @@ export function ScannerAndSignalsView({
               <tbody className="divide-y divide-border font-mono tabular-nums">
                 {filteredHits
                   .slice((safePage - 1) * pageSize, safePage * pageSize)
-                  .map((hit, idx) => (
+                  .map((hit, idx) => {
+                    const levels = deriveScannerTradeLevels(hit, signalByInstrument.get(hit.instrument_id));
+                    return (
                     <tr
                       key={`${hit.canonical_code}-${hit.setup_type}-${idx}`}
                       onClick={() => onInspectSymbol?.(hit.symbol)}
@@ -348,6 +361,34 @@ export function ScannerAndSignalsView({
                         {formatCurrencyPrice(hit.last_price, hit.currency)}
                       </td>
                       <td className="px-4 py-3 text-right text-[11px]">
+                        {levels ? (
+                          <>
+                            <div className="text-sky-400 font-semibold">
+                              E: {formatCurrencyPrice(levels.entry, hit.currency)}
+                            </div>
+                            <div className="text-red-400">
+                              SL: {formatCurrencyPrice(levels.sl, hit.currency)}
+                            </div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-[11px]">
+                        {levels ? (
+                          <>
+                            <div className="text-emerald-400 font-semibold">
+                              TG: {formatCurrencyPrice(levels.target, hit.currency)}
+                            </div>
+                            <div className="text-[10px] text-amber-300/90 truncate max-w-[140px] ml-auto" title={levels.exitLabel}>
+                              Exit: {levels.exitLabel}
+                            </div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-[11px]">
                         <div>{hit.ema_10 ? formatCurrencyPrice(hit.ema_10, hit.currency) : "—"}</div>
                         <div className="text-sky-400">
                           {hit.ema_20 ? formatCurrencyPrice(hit.ema_20, hit.currency) : "—"}
@@ -382,7 +423,8 @@ export function ScannerAndSignalsView({
                         {hit.pct_from_52w_high ? `${hit.pct_from_52w_high}%` : "—"}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
               </tbody>
             </table>
           ) : (
@@ -396,6 +438,7 @@ export function ScannerAndSignalsView({
                   <th className="px-4 py-2.5 text-right">Entry</th>
                   <th className="px-4 py-2.5 text-right">Stop-Loss</th>
                   <th className="px-4 py-2.5 text-right">Target</th>
+                  <th className="px-4 py-2.5 text-right">Exit Plan</th>
                   <th className="px-4 py-2.5 text-right">R:R</th>
                   <th className="px-4 py-2.5 text-right">Quality</th>
                   <th className="px-4 py-2.5">Status</th>
@@ -461,6 +504,9 @@ export function ScannerAndSignalsView({
                       </td>
                       <td className="px-4 py-3 text-right text-emerald-400">
                         {formatCurrencyPrice(sig.target_price, sig.currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-[11px] text-amber-300/90 whitespace-nowrap">
+                        {formatSignalExitText(sig)}
                       </td>
                       <td className="px-4 py-3 text-right">{sig.risk_reward_ratio}R</td>
                       <td className="px-4 py-3 text-right font-semibold text-accent">

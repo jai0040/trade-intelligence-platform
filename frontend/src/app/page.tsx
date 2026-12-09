@@ -134,7 +134,8 @@ export default function TradingIntelligenceDashboardPage() {
   const [userPrefs, setUserPrefs] = useState<UserPreferences | null>(null);
   const [selectedSignal, setSelectedSignal] = useState<TradingSignalItem | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string | undefined>(undefined);
-  const [liveToast, setLiveToast] = useState<{ title: string; body: string } | null>(null);
+  const [liveToast, setLiveToast] = useState<{ id: number; title: string; body: string } | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
@@ -285,6 +286,14 @@ export default function TradingIntelligenceDashboardPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!liveToast || toastPaused) return;
+    const timer = window.setTimeout(() => {
+      setLiveToast(null);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [liveToast, toastPaused]);
+
   const streamState = useRealtimeStream({
     enabled: Boolean(user),
     onEvent: (env) => {
@@ -292,7 +301,10 @@ export default function TradingIntelligenceDashboardPage() {
         const p = env.payload ?? {};
         const title = String(p.title ?? "New Alert");
         const body = String(p.body ?? "");
-        setLiveToast({ title, body });
+        if (notifPrefs?.in_app_enabled !== false) {
+          setLiveToast({ id: Date.now(), title, body });
+          setToastPaused(false);
+        }
         if (
           notifPrefs?.browser_push_enabled &&
           typeof window !== "undefined" &&
@@ -581,6 +593,7 @@ export default function TradingIntelligenceDashboardPage() {
               unreadCount={unreadCount}
               prefs={notifPrefs}
               onRefresh={loadDashboardData}
+              onPrefsUpdated={setNotifPrefs}
               onInspectSymbol={(sym) => {
                 setSelectedSymbol(sym);
                 setActiveNav("stock-analysis");
@@ -613,28 +626,38 @@ export default function TradingIntelligenceDashboardPage() {
       )}
 
       {liveToast && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-accent/50 bg-card/95 backdrop-blur-md p-4 shadow-2xl space-y-1 animate-in fade-in slide-in-from-bottom-4">
+        <div
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-accent/50 bg-card/95 backdrop-blur-md p-4 shadow-2xl space-y-1.5 animate-in fade-in slide-in-from-bottom-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-accent">{liveToast.title}</span>
             <button
               type="button"
               onClick={() => setLiveToast(null)}
+              aria-label="Close notification"
               className="text-[11px] text-muted-foreground hover:text-foreground"
             >
               ✕
             </button>
           </div>
           <p className="text-xs text-muted-foreground">{liveToast.body}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setLiveToast(null);
-              setActiveNav("notifications");
-            }}
-            className="text-[11px] font-medium text-accent hover:underline"
-          >
-            Open Notifications Center →
-          </button>
+          <div className="flex items-center justify-between gap-3 pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setLiveToast(null);
+                setActiveNav("notifications");
+              }}
+              className="text-[11px] font-medium text-accent hover:underline"
+            >
+              Open Notifications Center →
+            </button>
+            <span className="text-[10px] font-mono text-muted-foreground">
+              {toastPaused ? "Paused" : "Auto-hides in 5s"}
+            </span>
+          </div>
         </div>
       )}
     </AppShell>

@@ -1046,12 +1046,18 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                             r1={Number(item.r1)}
                             s1={Number(item.s1)}
                           />
-                          <div className="flex items-center justify-between text-[10px] tabular-nums">
-                            <span className="text-red-500 dark:text-red-400">SL {item.s1}</span>
-                            <span className="text-accent font-bold">
-                              {item.buy_pct}% B • {item.rr_ratio}R
-                            </span>
-                            <span className="text-emerald-600 dark:text-emerald-400">TGT {item.r1}</span>
+                          <div className="space-y-1 text-[10px] tabular-nums">
+                            <div className="flex items-center justify-between">
+                              <span className="text-sky-500 dark:text-sky-400">
+                                E {formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}
+                              </span>
+                              <span className="text-red-500 dark:text-red-400">SL {item.s1}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400">TG {item.r1}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+                              <span className="text-accent font-bold">{item.buy_pct}% B • {item.rr_ratio}R</span>
+                              <span className="text-amber-500 dark:text-amber-300">Exit @ {item.r1} / SL {item.s1}</span>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1102,12 +1108,18 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                             r1={Number(item.r1)}
                             s1={Number(item.s1)}
                           />
-                          <div className="flex items-center justify-between text-[10px] tabular-nums">
-                            <span className="text-emerald-600 dark:text-emerald-400">TGT {item.s1}</span>
-                            <span className="text-accent font-bold">
-                              {item.sell_pct}% S • {item.rr_ratio}R
-                            </span>
-                            <span className="text-red-500 dark:text-red-400">SL {item.r1}</span>
+                          <div className="space-y-1 text-[10px] tabular-nums">
+                            <div className="flex items-center justify-between">
+                              <span className="text-sky-500 dark:text-sky-400">
+                                E {formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}
+                              </span>
+                              <span className="text-red-500 dark:text-red-400">SL {item.r1}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400">TG {item.s1}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+                              <span className="text-accent font-bold">{item.sell_pct}% S • {item.rr_ratio}R</span>
+                              <span className="text-amber-500 dark:text-amber-300">Exit @ {item.s1} / SL {item.r1}</span>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1175,7 +1187,8 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                         <th className="px-3 py-2.5">Build-Up</th>
                         <th className="px-3 py-2.5 text-right">VWAP</th>
                         <th className="px-3 py-2.5 text-right">OB Zone &amp; Status</th>
-                        <th className="px-3 py-2.5 text-right">S1 / R1</th>
+                        <th className="px-3 py-2.5 text-right">Entry / SL</th>
+                        <th className="px-3 py-2.5 text-right">Target / Exit</th>
                         <th className="px-3 py-2.5 text-right">Conv</th>
                       </tr>
                     </thead>
@@ -1183,6 +1196,10 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                       {pagedItems.map((item) => {
                         const isBull = item.bias === "BULL";
                         const pos = Number(item.change_pct) >= 0;
+                        const ccy = item.currency === "USD" ? "USD" : "INR";
+                        const slVal = isBull ? Number(item.s1) : Number(item.r1);
+                        const tgVal = isBull ? Number(item.r1) : Number(item.s1);
+                        const hasPlan = Number(item.last_price) > 0 && slVal > 0 && tgVal > 0;
                         return (
                           <tr
                             key={item.instrument_id}
@@ -1244,8 +1261,27 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                               <div className="text-[11px]">{item.ob_zone_low}–{item.ob_zone_high}</div>
                               <div className="text-[10px] text-accent">{item.ob_status}</div>
                             </td>
-                            <td className="px-3 py-2.5 text-right text-[11px]">
-                              <span className="text-red-400">{item.s1}</span> / <span className="text-emerald-400">{item.r1}</span>
+                            <td className="px-3 py-2.5 text-right text-[11px] tabular-nums">
+                              {hasPlan ? (
+                                <>
+                                  <div className="text-sky-400">{formatCurrencyPrice(item.last_price, ccy)}</div>
+                                  <div className="text-[10px] text-red-400">SL {formatCurrencyPrice(slVal, ccy)}</div>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-[11px] tabular-nums">
+                              {hasPlan ? (
+                                <>
+                                  <div className="text-emerald-400">{formatCurrencyPrice(tgVal, ccy)}</div>
+                                  <div className="text-[10px] text-amber-300/90">
+                                    Exit @ TG / SL ({item.rr_ratio}R)
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-right font-bold text-accent">
                               {item.conviction_score}
@@ -1316,6 +1352,14 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                           <span>OB: {item.ob_status}</span>
                           <span>Conv {item.conviction_score}</span>
                         </div>
+                        {Number(item.last_price) > 0 && Number(item.s1) > 0 && Number(item.r1) > 0 && (
+                          <div className="pt-1 border-t border-border/50 flex items-center justify-between text-[10px] tabular-nums">
+                            <span className="text-sky-400">E {formatCurrencyPrice(item.last_price, item.currency === "USD" ? "USD" : "INR")}</span>
+                            <span className="text-red-400">SL {isBull ? item.s1 : item.r1}</span>
+                            <span className="text-emerald-400">TG {isBull ? item.r1 : item.s1}</span>
+                            <span className="text-amber-300/90">{item.rr_ratio}R</span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1734,6 +1778,41 @@ export function OrderBlockFlowView({ marketScope, onInspectSymbol }: OrderBlockF
                 </div>
               </div>
             </div>
+
+            {Number(selectedItem.last_price) > 0 && Number(selectedItem.s1) > 0 && Number(selectedItem.r1) > 0 && (() => {
+              const ccy = selectedItem.currency === "USD" ? "USD" : "INR";
+              const isBullSel = selectedItem.bias === "BULL";
+              const slSel = isBullSel ? selectedItem.s1 : selectedItem.r1;
+              const tgSel = isBullSel ? selectedItem.r1 : selectedItem.s1;
+              return (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono tabular-nums">
+                  <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground">ENTRY ({selectedItem.bias})</div>
+                    <div className="font-bold text-sm text-sky-400 mt-0.5">
+                      {formatCurrencyPrice(selectedItem.last_price, ccy)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground">STOP-LOSS (SL)</div>
+                    <div className="font-bold text-sm text-red-400 mt-0.5">
+                      {formatCurrencyPrice(slSel, ccy)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground">TARGET (TG)</div>
+                    <div className="font-bold text-sm text-emerald-400 mt-0.5">
+                      {formatCurrencyPrice(tgSel, ccy)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground">EXIT PLAN ({selectedItem.rr_ratio}R)</div>
+                    <div className="font-bold text-xs text-amber-300 mt-0.5">
+                      Exit @ {formatCurrencyPrice(tgSel, ccy)} / SL {formatCurrencyPrice(slSel, ccy)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <DetailedOrderBlockSvg item={selectedItem} />
 

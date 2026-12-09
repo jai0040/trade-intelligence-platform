@@ -25,6 +25,7 @@ import {
   deletePriceAlert,
   evaluatePriceAlerts,
   fetchInstrumentQuote,
+  fetchNotificationPreferences,
   fetchPriceAlerts,
   markAllNotificationsRead,
   markNotificationRead,
@@ -51,7 +52,41 @@ interface NotificationsViewProps {
   unreadCount: number;
   prefs: NotificationPreferences | null;
   onRefresh: () => Promise<void>;
+  onPrefsUpdated?: (next: NotificationPreferences) => void;
   onInspectSymbol?: (symbolOrCode: string) => void;
+}
+
+const PREF_BOOLEAN_KEYS: Array<keyof Pick<
+  NotificationPreferences,
+  | "in_app_enabled"
+  | "browser_push_enabled"
+  | "email_enabled"
+  | "notify_new_signals"
+  | "notify_entry_hit"
+  | "notify_target_hit"
+  | "notify_stop_hit"
+  | "notify_signal_expiry"
+  | "notify_market_news"
+  | "notify_market_reports"
+>> = [
+  "in_app_enabled",
+  "browser_push_enabled",
+  "email_enabled",
+  "notify_new_signals",
+  "notify_entry_hit",
+  "notify_target_hit",
+  "notify_stop_hit",
+  "notify_signal_expiry",
+  "notify_market_news",
+  "notify_market_reports",
+];
+
+function extractPrefBooleans(p: NotificationPreferences): Partial<NotificationPreferences> {
+  const payload: Partial<NotificationPreferences> = {};
+  for (const k of PREF_BOOLEAN_KEYS) {
+    payload[k] = Boolean(p[k]);
+  }
+  return payload;
 }
 
 const CATEGORIES = ["ALL", "NEW_SIGNAL", "PRICE_ALERT", "TARGET_HIT", "STOP_HIT", "SYSTEM"] as const;
@@ -61,11 +96,17 @@ export function NotificationsView({
   unreadCount,
   prefs,
   onRefresh,
+  onPrefsUpdated,
   onInspectSymbol,
 }: NotificationsViewProps) {
   const [pushStatus, setPushStatus] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [localPrefs, setLocalPrefs] = useState<NotificationPreferences | null>(prefs);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [prefSavedMsg, setPrefSavedMsg] = useState<string | null>(null);
+  const latestPrefsRef = useRef<NotificationPreferences | null>(prefs);
+  const prefSaveSeqRef = useRef(0);
 
   // Filters
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -129,20 +170,101 @@ export function NotificationsView({
     void loadAlerts(false);
   }, []);
 
-  const handleTogglePref = async (key: keyof NotificationPreferences, value: boolean) => {
+  useEffect(() => {
     if (!prefs) return;
+    if (prefSaveSeqRef.current === 0) {
+      setLocalPrefs(prefs);
+      latestPrefsRef.current = prefs;
+    }
+  }, [prefs]);
+
+  useEffect(() => {
+    let active = true;
+    const seqAtStart = prefSaveSeqRef.current;
+    void fetchNotificationPreferences()
+      .then((fresh) => {
+        if (!active || prefSaveSeqRef.current !== seqAtStart) return;
+        setLocalPrefs(fresh);
+        latestPrefsRef.current = fresh;
+        onPrefsUpdated?.(fresh);
+      })
+      .catch(() => {
+        // Keep prop fallback silently
+      });
+    return () => {
+      active = false;
+    };
+  }, [onPrefsUpdated]);
+
+  useEffect(() => {
+    if (!actionMessage) return;
+    const t = window.setTimeout(() => setActionMessage(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [actionMessage]);
+
+  useEffect(() => {
+    if (!pushStatus) return;
+    const t = window.setTimeout(() => setPushStatus(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [pushStatus]);
+
+  useEffect(() => {
+    if (!prefSavedMsg) return;
+    const t = window.setTimeout(() => setPrefSavedMsg(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [prefSavedMsg]);
+
+  const persistPreferences = async (nextDraft: NotificationPreferences, prevSnapshot: NotificationPreferences) => {
+    const seq = ++prefSaveSeqRef.current;
+    setSavingPrefs(true);
+    setPrefSavedMsg(null);
     setError(null);
+    try {
+      const updated = await updateNotificationPreferences(extractPrefBooleans(nextDraft));
+      if (seq === prefSaveSeqRef.current) {
+        setLocalPrefs(updated);
+        latestPrefsRef.current = updated;
+        onPrefsUpdated?.(updated);
+        setPrefSavedMsg("Preferences saved");
+      }
+    } catch (err: unknown) {
+      if (seq === prefSaveSeqRef.current) {
+        setLocalPrefs(prevSnapshot);
+        latestPrefsRef.current = prevSnapshot;
+        setError(err instanceof Error ? err.message : "Failed to update preference");
+      }
+    } finally {
+      if (seq === prefSaveSeqRef.current) {
+        setSavingPrefs(false);
+      }
+    }
+  };
+
+  const handleTogglePref = async (key: keyof NotificationPreferences, value: boolean) => {
+    const base = latestPrefsRef.current ?? localPrefs ?? prefs;
+    if (!base) return;
+    setError(null);
+    setPrefSavedMsg(null);
     if (key === "browser_push_enabled" && value && typeof window !== "undefined" && "Notification" in window) {
       const perm = await window.Notification.requestPermission();
       setPushStatus(`Browser notification permission: ${perm}`);
-      if (perm !== "granted") return;
+      if (perm !== "granted") {
+        const reverted = { ...base, browser_push_enabled: false };
+        setLocalPrefs(reverted);
+        latestPrefsRef.current = reverted;
+        return;
+      }
     }
-    try {
-      await updateNotificationPreferences({ [key]: value });
-      await onRefresh();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to update preference");
-    }
+    const nextDraft: NotificationPreferences = { ...base, [key]: value };
+    setLocalPrefs(nextDraft);
+    latestPrefsRef.current = nextDraft;
+    await persistPreferences(nextDraft, base);
+  };
+
+  const handleSavePrefsClick = async () => {
+    const current = latestPrefsRef.current ?? localPrefs ?? prefs;
+    if (!current) return;
+    await persistPreferences(current, prefs ?? current);
   };
 
   const handleSearchStocks = async (q: string) => {
@@ -543,13 +665,31 @@ export function NotificationsView({
       </section>
 
       {/* Channel & Event Preferences */}
-      {prefs && (
+      {localPrefs && (
         <section className="rounded-xl border border-border bg-card p-5 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <h2 className="text-sm font-semibold">Alert Channels &amp; Event Preferences</h2>
-            <span className="text-[10px] text-muted-foreground font-mono">
-              In-App WebSocket &amp; Browser Push are active • Email delivery requires SMTP env configuration
-            </span>
+            <div>
+              <h2 className="text-sm font-semibold">Alert Channels &amp; Event Preferences</h2>
+              <span className="text-[10px] text-muted-foreground font-mono">
+                In-App WebSocket &amp; Browser Push are active • Changes save automatically or via Save Preferences
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {prefSavedMsg && (
+                <span className="text-[11px] font-mono text-emerald-400">
+                  ✓ {prefSavedMsg}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSavePrefsClick()}
+                disabled={savingPrefs}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingPrefs ? "Saving..." : "Save Preferences"}</span>
+              </button>
+            </div>
           </div>
           {pushStatus && <p className="text-xs text-accent">{pushStatus}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
@@ -569,14 +709,14 @@ export function NotificationsView({
             ).map(([key, label]) => (
               <label
                 key={key}
-                className="flex items-center justify-between rounded-lg border border-border bg-background/60 px-3 py-2 cursor-pointer"
+                className="flex items-center justify-between rounded-lg border border-border bg-background/60 px-3 py-2 cursor-pointer hover:border-accent/40 transition-colors"
               >
                 <span>{label}</span>
                 <input
                   type="checkbox"
-                  checked={Boolean(prefs[key])}
-                  onChange={(e) => handleTogglePref(key, e.target.checked)}
-                  className="accent-sky-400 h-4 w-4"
+                  checked={Boolean(localPrefs[key])}
+                  onChange={(e) => void handleTogglePref(key, e.target.checked)}
+                  className="accent-sky-400 h-4 w-4 cursor-pointer"
                 />
               </label>
             ))}

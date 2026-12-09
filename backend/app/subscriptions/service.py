@@ -200,3 +200,30 @@ def list_active_plans(db: DbSession) -> list[SubscriptionPlan]:
         .order_by(SubscriptionPlan.currency.asc(), SubscriptionPlan.price_amount.asc())
     )
     return list(db.execute(stmt).scalars().all())
+
+
+def sync_default_plans(db: DbSession) -> None:
+    """Idempotently upsert REGULAR/PLUS/PRO plans and deactivate legacy seeded placeholders."""
+    from database.seeds.seed_initial import LEGACY_DEACTIVATED_PLAN_CODES, PLANS_SEED
+
+    for item in PLANS_SEED:
+        existing = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.code == item["code"]))
+        if existing is None:
+            db.add(SubscriptionPlan(**item, is_active=True))
+        else:
+            existing.name = str(item["name"])
+            existing.description = str(item["description"])
+            existing.currency = str(item["currency"])
+            existing.price_amount = item["price_amount"]
+            existing.billing_interval = str(item["billing_interval"])
+            existing.grace_period_days = int(item["grace_period_days"])
+            existing.entitled_markets = list(item["entitled_markets"])
+            existing.features = dict(item["features"])
+            existing.is_active = True
+
+    for legacy_code in LEGACY_DEACTIVATED_PLAN_CODES:
+        legacy = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.code == legacy_code))
+        if legacy is not None and legacy.is_active:
+            legacy.is_active = False
+
+    db.commit()

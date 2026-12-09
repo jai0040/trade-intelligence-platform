@@ -39,6 +39,7 @@ import {
 import { cn, formatCurrencyPrice } from "@/lib/utils";
 import { ENABLE_US_MARKET } from "@/lib/marketConfig";
 import { fetchSwrDeduped, getSwrCached, isSwrFresh } from "@/lib/swrCache";
+import { deriveChartTradeLevels } from "@/lib/tradeLevels";
 
 interface StockAnalysisViewProps {
   marketScope: MarketScope;
@@ -186,15 +187,19 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
       setLoading(false);
       if (isSwrFresh(barKey, 8_000)) return;
     }
-    if (isInitial && !cachedBars) setLoading(true);
-    else setRefreshing(true);
+    if (isInitial && !cachedBars) {
+      setBars([]);
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
     try {
       const res = await fetchSwrDeduped(
         barKey,
         () => fetchInstrumentBars(instId, timeframe, timeframe === "1d" ? 260 : 380),
         isInitial ? 8_000 : 0
       );
-      if (!isCancelled()) {
+      if (!isCancelled() && res.instrument.instrument_id === instId) {
         setBars(res.bars);
         setLiveQuote(res.live_quote ?? null);
       }
@@ -266,6 +271,20 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
     low52 !== null && high52 !== null && curPrice !== null && high52 > low52
       ? Math.max(0, Math.min(100, ((curPrice - low52) / (high52 - low52)) * 100))
       : null;
+
+  const tradePlan = React.useMemo(
+    () =>
+      selected
+        ? deriveChartTradeLevels({
+            bars,
+            livePrice: curPrice,
+            currency: selected.currency,
+            signalSummary: dossier?.latest_signal_summary ?? null,
+            trendLabel: perf?.trend_label ?? null,
+          })
+        : null,
+    [selected, bars, curPrice, dossier?.latest_signal_summary, perf?.trend_label]
+  );
 
   return (
     <div className="space-y-5">
@@ -523,6 +542,41 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
                 )}
               </div>
             </div>
+
+            {tradePlan && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-border/60 text-xs font-mono tabular-nums">
+                <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2">
+                  <div className="text-[10px] text-muted-foreground uppercase flex items-center justify-between">
+                    <span>Entry ({tradePlan.side})</span>
+                    <span className="text-sky-400">{tradePlan.sourceLabel}</span>
+                  </div>
+                  <div className="font-bold text-sm text-sky-400 mt-0.5">
+                    {formatCurrencyPrice(tradePlan.entry, selected.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-red-500/25 bg-red-500/5 px-3 py-2">
+                  <div className="text-[10px] text-muted-foreground uppercase">Stop-Loss (SL)</div>
+                  <div className="font-bold text-sm text-red-400 mt-0.5">
+                    {formatCurrencyPrice(tradePlan.sl, selected.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2">
+                  <div className="text-[10px] text-muted-foreground uppercase flex items-center justify-between">
+                    <span>Target (TG)</span>
+                    <span className="text-accent">{tradePlan.rr}R</span>
+                  </div>
+                  <div className="font-bold text-sm text-emerald-400 mt-0.5">
+                    {formatCurrencyPrice(tradePlan.target, selected.currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2">
+                  <div className="text-[10px] text-muted-foreground uppercase">Exit Plan</div>
+                  <div className="font-semibold text-[11px] text-foreground mt-1 truncate" title={tradePlan.exitLabel}>
+                    {tradePlan.exitLabel}
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Interactive Live Candlestick + Volume Chart */}
@@ -621,9 +675,13 @@ export function StockAnalysisView({ marketScope, initialSymbol }: StockAnalysisV
               </div>
             ) : (
               <CandlestickSignalChart
+                key={`stock-${selected.instrument_id}-${timeframe}`}
                 bars={bars}
                 symbolKey={selected.instrument_id}
                 timeframe={timeframe}
+                entryPrice={tradePlan?.entry}
+                stopLoss={tradePlan?.sl}
+                targetPrice={tradePlan?.target}
                 currency={selected.currency}
                 height={540}
                 isLive={true}
