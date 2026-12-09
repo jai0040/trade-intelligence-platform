@@ -303,7 +303,6 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
     if (editRole !== editingUser.role) patch.role = editRole;
     if (editCountry !== editingUser.country_code) patch.country_code = editCountry;
     if (
-      editRole === "subscriber" &&
       editPlanCode &&
       editPlanCode !== (editingUser.subscription?.plan_code || "")
     ) {
@@ -352,7 +351,7 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
         password: newUserPassword,
         role: newUserRole,
         country_code: newUserCountry,
-        plan_code: newUserRole === "subscriber" ? newUserPlanCode || null : null,
+        plan_code: newUserPlanCode || null,
         subscription_days: Math.max(1, parseInt(newUserDays, 10) || 30),
       });
       setMessage(
@@ -570,14 +569,14 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
               <div className="text-2xl font-bold text-emerald-400">
                 {formatCurrencyPrice(overview.mrr_inr, "INR")}
               </div>
-              <div className="text-[10px] text-muted-foreground">India subscribers</div>
+              <div className="text-[10px] text-muted-foreground">All active INR user plans</div>
             </div>
             <div className="rounded-xl border border-border bg-card p-4 space-y-1">
               <div className="text-[11px] text-muted-foreground">Estimated MRR (USD)</div>
               <div className="text-2xl font-bold text-emerald-400">
                 {formatCurrencyPrice(overview.mrr_usd, "USD")}
               </div>
-              <div className="text-[10px] text-muted-foreground">US subscribers</div>
+              <div className="text-[10px] text-muted-foreground">All active USD user plans</div>
             </div>
           </section>
 
@@ -783,25 +782,30 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
 
                 <div>
                   <label className="text-muted-foreground block mb-1">
-                    Subscription Plan (Subscribers Only)
+                    Subscription Plan
                   </label>
-                  {newUserRole === "subscriber" ? (
-                    <MoneyWellSelect
-                      value={newUserPlanCode}
-                      onChange={setNewUserPlanCode}
-                      className="w-full py-2 font-mono"
-                      ariaLabel="Initial subscription plan"
-                      options={[
-                        ...plans.map((pl) => ({
-                          value: pl.code,
-                          label: `${pl.name} — ₹${Number(pl.price_amount)}`,
-                        })),
-                        { value: "", label: "No plan (assign later)" },
-                      ]}
-                    />
-                  ) : (
-                    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-emerald-400 font-mono text-[11px]">
-                      Full Access (Plan restriction applies to Subscribers only)
+                  <MoneyWellSelect
+                    value={newUserPlanCode}
+                    onChange={setNewUserPlanCode}
+                    className="w-full py-2 font-mono"
+                    ariaLabel="Initial subscription plan"
+                    options={[
+                      ...(plans.length > 0
+                        ? plans.map((pl) => ({
+                            value: pl.code,
+                            label: `${pl.name} — ₹${Number(pl.price_amount)}`,
+                          }))
+                        : [
+                            { value: "regular_beginner_inr", label: "REGULAR (Beginner) — ₹199" },
+                            { value: "plus_popular_inr", label: "PLUS (Most Popular) — ₹499" },
+                            { value: "pro_premium_inr", label: "PRO (Premium) — ₹699" },
+                          ]),
+                      { value: "", label: "No plan (assign later)" },
+                    ]}
+                  />
+                  {newUserRole !== "subscriber" && (
+                    <div className="text-[10px] text-emerald-400 font-mono mt-1">
+                      Admin / Super Admin keeps full access; plan tracks billing &amp; MRR.
                     </div>
                   )}
                 </div>
@@ -1004,40 +1008,44 @@ export function SuperAdminView({ currentUser }: { currentUser?: UserProfile | nu
                     ]}
                   />
                 </div>
-                {editRole === "subscriber" && (
-                  <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-border/50">
-                    <div className="sm:col-span-2">
-                      <label className="text-muted-foreground block mb-1">
-                        Subscription Plan (Subscriber Tier Access)
-                      </label>
-                      <MoneyWellSelect
-                        value={editPlanCode}
-                        onChange={setEditPlanCode}
-                        className="w-full py-2 font-mono"
-                        ariaLabel="Edit user subscription plan"
-                        options={[
-                          { value: "", label: "Keep current / Unchanged" },
-                          ...plans.map((pl) => ({
-                            value: pl.code,
-                            label: `${pl.name} — ₹${Number(pl.price_amount)}`,
-                          })),
-                        ]}
-                      />
-                    </div>
-                    <div>
-                      <label className="text-muted-foreground block mb-1">Plan Duration (Days)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={3650}
-                        disabled={!editPlanCode || editPlanCode === (editingUser?.subscription?.plan_code || "")}
-                        value={editPlanDays}
-                        onChange={(e) => setEditPlanDays(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent disabled:opacity-40"
-                      />
-                    </div>
+                <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-border/50">
+                  <div className="sm:col-span-2">
+                    <label className="text-muted-foreground block mb-1">
+                      Subscription Plan {editRole !== "subscriber" ? "(Billing / MRR Assignment)" : "(Subscriber Tier Access)"}
+                    </label>
+                    <MoneyWellSelect
+                      value={editPlanCode}
+                      onChange={setEditPlanCode}
+                      className="w-full py-2 font-mono"
+                      ariaLabel="Edit user subscription plan"
+                      options={[
+                        { value: "", label: "Keep current / Unchanged" },
+                        ...(plans.length > 0
+                          ? plans.map((pl) => ({
+                              value: pl.code,
+                              label: `${pl.name} — ₹${Number(pl.price_amount)}`,
+                            }))
+                          : [
+                              { value: "regular_beginner_inr", label: "REGULAR (Beginner) — ₹199" },
+                              { value: "plus_popular_inr", label: "PLUS (Most Popular) — ₹499" },
+                              { value: "pro_premium_inr", label: "PRO (Premium) — ₹699" },
+                            ]),
+                      ]}
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="text-muted-foreground block mb-1">Plan Duration (Days)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      disabled={!editPlanCode || editPlanCode === (editingUser?.subscription?.plan_code || "")}
+                      value={editPlanDays}
+                      onChange={(e) => setEditPlanDays(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono outline-none focus:border-accent disabled:opacity-40"
+                    />
+                  </div>
+                </div>
               </div>
 
               {editPassword && (

@@ -127,9 +127,9 @@ def admin_get_overview(
 
     # Subscriptions & MRR calculation:
     # - Deduplicate to each user's single latest subscription (avoid summing historical plan upgrades)
-    # - Include only subscriber accounts (Admin / Super Admin roles do not generate subscription MRR)
-    # - Verify account is active, not cancelled/expired, and normalize annual plans to monthly MRR
-    all_users = list(db.execute(select(User).options(joinedload(User.role))).scalars().all())
+    # - Count all active users with active/trialing non-expired plans (deleted/inactive/cancelled excluded)
+    # - Normalize annual plans to monthly MRR
+    all_users = list(db.execute(select(User)).scalars().all())
     user_by_id = {u.id: u for u in all_users}
 
     all_subs = list(
@@ -150,9 +150,6 @@ def admin_get_overview(
     for uid, s in latest_sub_by_user.items():
         u = user_by_id.get(uid)
         if u is None:
-            continue
-        role_code = u.role.code if u.role else "subscriber"
-        if role_code != "subscriber":
             continue
 
         raw_status = (s.status or "none").lower()
